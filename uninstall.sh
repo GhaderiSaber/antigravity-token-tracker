@@ -3,6 +3,13 @@ set -e
 
 echo "Uninstalling Antigravity Token Tracker..."
 
+# Stop and disable macOS LaunchAgent if present
+PLIST_PATH="$HOME/Library/LaunchAgents/com.antigravity.token-tracker.plist"
+if [ "$(uname -s)" = "Darwin" ]; then
+    launchctl bootout "gui/$(id -u)" "$PLIST_PATH" 2>/dev/null || true
+    rm -f "$PLIST_PATH"
+fi
+
 # Stop and disable systemd service if running
 if command -v systemctl &>/dev/null; then
     systemctl --user stop antigravity-token-tracker.service 2>/dev/null || true
@@ -27,6 +34,7 @@ rm -f "$HOME/.local/bin/agy-token"
 rm -f "/usr/local/bin/agy-token" 2>/dev/null || true
 rm -f "$HOME/bin/agy-token" 2>/dev/null || true
 rm -f "$HOME/.config/antigravity-token-tracker/tray.lock" 2>/dev/null || true
+rm -f "$HOME/Library/Application Support/antigravity-token-tracker/tray.lock" 2>/dev/null || true
 
 echo "✓ Removed CLI command and service."
 echo "Note: Account configurations in ~/.config/antigravity-token-tracker were kept."

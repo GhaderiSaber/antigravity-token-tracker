@@ -30,8 +30,45 @@ chmod +x "$TARGET_BIN"
 echo "✓ Installed standalone executable: $TARGET_BIN"
 
 # 4. Service and Background Autostart Configuration
-mkdir -p "$HOME/.config/systemd/user"
-cat << EOF > "$HOME/.config/systemd/user/antigravity-token-tracker.service"
+OS_NAME="$(uname -s)"
+if [ "$OS_NAME" = "Darwin" ]; then
+    LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
+    PLIST_PATH="$LAUNCH_AGENTS_DIR/com.antigravity.token-tracker.plist"
+    LOG_DIR="$HOME/Library/Logs"
+    mkdir -p "$LAUNCH_AGENTS_DIR" "$LOG_DIR"
+
+    cat << EOF > "$PLIST_PATH"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.antigravity.token-tracker</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$TARGET_BIN</string>
+        <string>tray</string>
+        <string>--interval</string>
+        <string>60</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>$LOG_DIR/antigravity-token-tracker.log</string>
+    <key>StandardErrorPath</key>
+    <string>$LOG_DIR/antigravity-token-tracker.log</string>
+</dict>
+</plist>
+EOF
+
+    launchctl bootout "gui/$(id -u)" "$PLIST_PATH" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
+    echo "✓ Enabled and started macOS LaunchAgent: $PLIST_PATH"
+else
+    mkdir -p "$HOME/.config/systemd/user"
+    cat << EOF > "$HOME/.config/systemd/user/antigravity-token-tracker.service"
 [Unit]
 Description=Antigravity Account Token & Quota Lifecycle Tray Daemon (Rust Native)
 After=graphical-session.target
@@ -48,20 +85,20 @@ Environment=RUST_LOG=info
 WantedBy=graphical-session.target
 EOF
 
-# Activate background service via systemd if available, else configure desktop autostart fallback
-TRAY_STARTED=false
-if command -v systemctl &>/dev/null && systemctl --user status &>/dev/null; then
-    systemctl --user daemon-reload 2>/dev/null || true
-    if systemctl --user enable --now antigravity-token-tracker.service 2>/dev/null; then
-        rm -f "$HOME/.config/autostart/agy-token.desktop"
-        echo "✓ Enabled and started systemd user service: antigravity-token-tracker.service"
-        TRAY_STARTED=true
+    # Activate background service via systemd if available, else configure desktop autostart fallback
+    TRAY_STARTED=false
+    if command -v systemctl &>/dev/null && systemctl --user status &>/dev/null; then
+        systemctl --user daemon-reload 2>/dev/null || true
+        if systemctl --user enable --now antigravity-token-tracker.service 2>/dev/null; then
+            rm -f "$HOME/.config/autostart/agy-token.desktop"
+            echo "✓ Enabled and started systemd user service: antigravity-token-tracker.service"
+            TRAY_STARTED=true
+        fi
     fi
-fi
 
-if [ "$TRAY_STARTED" = false ]; then
-    mkdir -p "$HOME/.config/autostart"
-    cat << EOF > "$HOME/.config/autostart/agy-token.desktop"
+    if [ "$TRAY_STARTED" = false ]; then
+        mkdir -p "$HOME/.config/autostart"
+        cat << EOF > "$HOME/.config/autostart/agy-token.desktop"
 [Desktop Entry]
 Type=Application
 Name=Antigravity Token Tracker
@@ -72,27 +109,28 @@ Terminal=false
 Categories=Utility;System;
 X-GNOME-Autostart-enabled=true
 EOF
-    chmod 644 "$HOME/.config/autostart/agy-token.desktop"
-    echo "✓ Configured desktop autostart: $HOME/.config/autostart/agy-token.desktop"
+        chmod 644 "$HOME/.config/autostart/agy-token.desktop"
+        echo "✓ Configured desktop autostart: $HOME/.config/autostart/agy-token.desktop"
 
-    # Launch in background for current session
-    nohup "$TARGET_BIN" tray >/dev/null 2>&1 &
-    echo "✓ Started background tray indicator in current session (PID $!)"
-fi
+        # Launch in background for current session
+        nohup "$TARGET_BIN" tray >/dev/null 2>&1 &
+        echo "✓ Started background tray indicator in current session (PID $!)"
+    fi
 
-# 5. Desktop Environment & AppIndicator extension check
-if command -v gnome-shell &>/dev/null && command -v gnome-extensions &>/dev/null; then
-    if ! gnome-extensions list --enabled 2>/dev/null | grep -qiE 'appindicator|tray'; then
-        echo ""
-        echo "⚠️  Note: GNOME Shell is running without an AppIndicator / StatusNotifier extension."
-        echo "   GNOME requires an extension to display top-bar tray applets."
-        echo "   To enable system tray icons, install and activate the extension:"
-        echo "     • Ubuntu / Debian: sudo apt install gnome-shell-extension-appindicator"
-        echo "     • Fedora:          sudo dnf install gnome-shell-extension-appindicator"
-        echo "     • Arch Linux:      sudo pacman -S gnome-shell-extension-appindicator"
-        echo "     Then run:          gnome-extensions enable ubuntu-appindicators@ubuntu.com"
-        echo "                        (or: gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com)"
-        echo ""
+    # 5. Desktop Environment & AppIndicator extension check
+    if command -v gnome-shell &>/dev/null && command -v gnome-extensions &>/dev/null; then
+        if ! gnome-extensions list --enabled 2>/dev/null | grep -qiE 'appindicator|tray'; then
+            echo ""
+            echo "⚠️  Note: GNOME Shell is running without an AppIndicator / StatusNotifier extension."
+            echo "   GNOME requires an extension to display top-bar tray applets."
+            echo "   To enable system tray icons, install and activate the extension:"
+            echo "     • Ubuntu / Debian: sudo apt install gnome-shell-extension-appindicator"
+            echo "     • Fedora:          sudo dnf install gnome-shell-extension-appindicator"
+            echo "     • Arch Linux:      sudo pacman -S gnome-shell-extension-appindicator"
+            echo "     Then run:          gnome-extensions enable ubuntu-appindicators@ubuntu.com"
+            echo "                        (or: gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com)"
+            echo ""
+        fi
     fi
 fi
 
