@@ -281,4 +281,16 @@ mod tests {
         let rec_none = parse_keyring_token_record(no_email_raw).expect("valid JSON without email");
         assert_eq!(rec_none.email, "");
     }
+
+    #[test]
+    fn test_parse_keyring_token_record_supports_go_keyring_base64() {
+        let json_payload = r#"{"token":{"access_token":"ya29.mac","refresh_token":"1//mac"},"id_token_email":"MacUser@Example.com"}"#;
+        let encoded = format!(
+            "go-keyring-base64:{}",
+            base64::engine::general_purpose::STANDARD.encode(json_payload)
+        );
+        let rec = parse_keyring_token_record(&encoded).expect("valid go-keyring-base64 JSON");
+        assert_eq!(rec.email, "macuser@example.com");
+        assert_eq!(rec.raw_secret, json_payload);
+    }
 }

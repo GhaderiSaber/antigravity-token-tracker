@@ -1,6 +1,6 @@
 use super::models::KeyringTokenRecord;
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64_URL;
+use base64::engine::general_purpose::{STANDARD as BASE64_STD, URL_SAFE_NO_PAD as BASE64_URL};
 use serde_json::Value;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
@@ -82,13 +82,27 @@ async fn search_desktop_items(
     Ok(unlocked)
 }
 
+const GO_KEYRING_B64_PREFIX: &str = "go-keyring-base64:";
+
+fn decode_keyring_secret_payload(raw_val: &str) -> Option<String> {
+    let trimmed = raw_val.trim();
+    if let Some(encoded) = trimmed.strip_prefix(GO_KEYRING_B64_PREFIX) {
+        let decoded = BASE64_STD.decode(encoded.trim()).ok()?;
+        String::from_utf8(decoded).ok()
+    } else {
+        Some(raw_val.to_string())
+    }
+}
+
 /// Parses a raw Antigravity desktop keyring JSON secret into a [`KeyringTokenRecord`].
 ///
+/// Supports both plain JSON and `go-keyring-base64:`-encoded payloads (used on macOS).
 /// Prefers `id_token_email` (Antigravity v2.35+) and falls back to extracting the `email`
 /// claim from a legacy `id_token` JWT payload.
 #[must_use]
 pub fn parse_keyring_token_record(raw_val: &str) -> Option<KeyringTokenRecord> {
-    let data: Value = serde_json::from_str(raw_val).ok()?;
+    let decoded_raw = decode_keyring_secret_payload(raw_val)?;
+    let data: Value = serde_json::from_str(&decoded_raw).ok()?;
 
     let mut email = data
         .get("id_token_email")
@@ -113,7 +127,7 @@ pub fn parse_keyring_token_record(raw_val: &str) -> Option<KeyringTokenRecord> {
     Some(KeyringTokenRecord {
         email,
         data,
-        raw_secret: raw_val.to_string(),
+        raw_secret: decoded_raw,
     })
 }
 
@@ -265,6 +279,10 @@ pub async fn set_desktop_keyring_secret(secret_json_str: &str) -> Result<(), Key
 
     #[cfg(target_os = "macos")]
     {
+        let encoded_secret = format!(
+            "{GO_KEYRING_B64_PREFIX}{}",
+            BASE64_STD.encode(secret_json_str.as_bytes())
+        );
         let output = tokio::process::Command::new("security")
             .args([
                 "add-generic-password",
@@ -274,7 +292,7 @@ pub async fn set_desktop_keyring_secret(secret_json_str: &str) -> Result<(), Key
                 "-a",
                 DESKTOP_KEYRING_USERNAME,
                 "-w",
-                secret_json_str,
+                &encoded_secret,
             ])
             .output()
             .await
