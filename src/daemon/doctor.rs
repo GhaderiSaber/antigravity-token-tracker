@@ -45,21 +45,29 @@ pub async fn run_doctor_suite() -> DoctorReport {
     let mut has_fail = false;
     let mut has_warn = false;
 
-    // 1. Linux Secret Service (Keyring)
+    // 1. OS Keyring (Linux Secret Service / macOS Keychain)
+    #[cfg(target_os = "macos")]
+    let keyring_component = "macOS Keychain";
+    #[cfg(not(target_os = "macos"))]
+    let keyring_component = "Linux Secret Service";
+
     let keyring_diag = match crate::auth::probe_keyring_session().await {
         Ok(()) => DiagnosticItem {
-            component: "Linux Secret Service".into(),
+            component: keyring_component.into(),
             status: DiagnosticStatus::Pass,
-            details: "org.freedesktop.secrets OpenSession/SearchItems verified; keyring ready"
-                .into(),
+            details: if cfg!(target_os = "macos") {
+                "macOS Keychain accessible; Antigravity desktop item verified".into()
+            } else {
+                "org.freedesktop.secrets OpenSession/SearchItems verified; keyring ready".into()
+            },
         },
         Err(err) => {
             has_warn = true;
             DiagnosticItem {
-                component: "Linux Secret Service".into(),
+                component: keyring_component.into(),
                 status: DiagnosticStatus::Warn,
                 details: format!(
-                    "Secret Service session check failed ({err}); falling back to SQLite tokens"
+                    "Keyring check failed ({err}); falling back to SQLite tokens"
                 ),
             }
         }

@@ -242,6 +242,7 @@ mod tests {
         assert!(!err.to_string().is_empty());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_keyring_open_session_signature_is_sv() {
         use zbus::zvariant::{Type, Value};
