@@ -633,7 +633,7 @@ pub fn restore_ide_session(email: &str) -> Result<(), SessionRestoreError> {
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn is_zombie_process(pid: i32) -> bool {
     let stat_path = format!("/proc/{pid}/stat");
     let Ok(stat) = fs::read_to_string(stat_path) else {
@@ -647,6 +647,11 @@ fn is_zombie_process(pid: i32) -> bool {
         .is_some_and(|&state| state == b'Z')
 }
 
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_zombie_process(_pid: i32) -> bool {
+    false
+}
+
 #[cfg(unix)]
 fn is_process_alive(pid: i32) -> bool {
     !is_zombie_process(pid) && nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
@@ -654,7 +659,7 @@ fn is_process_alive(pid: i32) -> bool {
 
 #[cfg(not(unix))]
 fn is_process_alive(pid: i32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+    crate::shield::shield::is_pid_alive(pid)
 }
 
 pub fn antigravity_pids() -> Vec<i32> {

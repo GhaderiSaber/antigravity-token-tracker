@@ -141,7 +141,7 @@ pub fn kill_antigravity_processes(force: bool) -> (usize, Vec<i32>) {
     let mut remaining = pids.clone();
     for _ in 0..15 {
         sleep(Duration::from_millis(100));
-        remaining.retain(|&p| Path::new(&format!("/proc/{p}")).exists());
+        remaining.retain(|&p| is_pid_alive(p));
         if remaining.is_empty() {
             break;
         }
@@ -155,6 +155,23 @@ pub fn kill_antigravity_processes(force: bool) -> (usize, Vec<i32>) {
     }
 
     (pids.len(), pids)
+}
+
+/// Returns `true` if the OS reports that process `pid` currently exists.
+#[must_use]
+pub fn is_pid_alive(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        kill(Pid::from_raw(pid), None).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
 }
 
 pub fn is_ip_allowed(geo_info: &EgressGeo, cfg: &ShieldConfig) -> (bool, String) {
@@ -282,5 +299,17 @@ pub async fn evaluate_and_enforce_shield(
             network_killed: None,
             geo: Some(geo_info),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_pid_alive_current_process() {
+        let pid = std::process::id() as i32;
+        assert!(is_pid_alive(pid));
+        assert!(!is_pid_alive(999_999));
     }
 }

@@ -25,11 +25,21 @@ static EMAIL_RE: LazyLock<ByteRegex> = LazyLock::new(|| {
     .expect("valid email regex pattern")
 });
 
+/// Returns the default Antigravity Desktop App configuration directory for the current OS.
+#[must_use]
+pub fn default_desktop_config_dir() -> PathBuf {
+    dirs::config_dir().map_or_else(
+        || PathBuf::from(".config/Antigravity"),
+        |c| c.join("Antigravity"),
+    )
+}
+
+/// Returns the default Antigravity IDE `state.vscdb` path for the current OS.
 #[must_use]
 pub fn default_ide_state_db() -> PathBuf {
-    dirs::home_dir().map_or_else(
+    dirs::config_dir().map_or_else(
         || PathBuf::from(".config/Antigravity IDE/User/globalStorage/state.vscdb"),
-        |h| h.join(".config/Antigravity IDE/User/globalStorage/state.vscdb"),
+        |c| c.join("Antigravity IDE/User/globalStorage/state.vscdb"),
     )
 }
 
@@ -142,5 +152,19 @@ pub fn extract_user_tier(db_path: &Path) -> String {
         "Google One".to_string()
     } else {
         "Standard".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default_ide_state_db_platform_suffix() {
+        let p = default_ide_state_db();
+        let s = p.to_string_lossy();
+        assert!(s.ends_with("Antigravity IDE/User/globalStorage/state.vscdb"));
+        #[cfg(target_os = "macos")]
+        assert!(s.contains("Library/Application Support"), "got: {s}");
     }
 }
