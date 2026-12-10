@@ -1161,6 +1161,33 @@ fn run_doctor(args: DoctorArgs) -> ExitCode {
 
 fn run_daemon(args: DaemonArgs) -> ExitCode {
     println!("Antigravity Token Tracker Daemon started.");
+
+    let daemon_options = DaemonRunOptions {
+        interval_secs: args.interval,
+        auto_switch: args.auto_switch,
+        threshold: args.threshold,
+        cooldown_seconds: args.cooldown,
+        restart: if args.no_restart {
+            FailoverRestart::NoRestart
+        } else {
+            FailoverRestart::Restart
+        },
+    };
+
+    #[cfg(target_os = "macos")]
+    if args.tray {
+        return match tracker_lib::tray::run_macos_tray_with_daemon(
+            args.interval,
+            Some(daemon_options),
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("[Tray] Error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     run_async(async move {
         let (tx, rx) = tokio::sync::watch::channel(false);
         let signal_tx = tx.clone();
@@ -1168,18 +1195,6 @@ fn run_daemon(args: DaemonArgs) -> ExitCode {
             wait_for_shutdown_signal().await;
             let _ = signal_tx.send(true);
         });
-
-        let daemon_options = DaemonRunOptions {
-            interval_secs: args.interval,
-            auto_switch: args.auto_switch,
-            threshold: args.threshold,
-            cooldown_seconds: args.cooldown,
-            restart: if args.no_restart {
-                FailoverRestart::NoRestart
-            } else {
-                FailoverRestart::Restart
-            },
-        };
 
         let ok = if args.tray {
             let (snap_tx, snap_rx) = tokio::sync::watch::channel(None);
@@ -1391,15 +1406,32 @@ fn run_tray(args: TrayArgs) -> ExitCode {
         "Antigravity Top-Bar Tray Applet started. (Updating every {}s)",
         args.interval
     );
-    println!("Look for the lightning icon in your Ubuntu / Linux top bar. Press Ctrl+C to exit.");
+    #[cfg(target_os = "macos")]
+    {
+        println!("Look for the lightning icon in your macOS menu bar. Press Ctrl+C to exit.");
+        return match tracker_lib::tray::run_macos_tray_with_daemon(args.interval, None) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("[Tray] Error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
-    run_async(async move {
-        if let Err(err) = tracker_lib::tray::run_tray(args.interval, None, None).await {
-            eprintln!("[Tray] Error: {err}");
-            return ExitCode::FAILURE;
-        }
-        ExitCode::SUCCESS
-    })
+    #[cfg(not(target_os = "macos"))]
+    {
+        println!(
+            "Look for the lightning icon in your Ubuntu / Linux top bar. Press Ctrl+C to exit."
+        );
+
+        run_async(async move {
+            if let Err(err) = tracker_lib::tray::run_tray(args.interval, None, None).await {
+                eprintln!("[Tray] Error: {err}");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        })
+    }
 }
 
 fn run_switch(args: SwitchArgs) -> ExitCode {

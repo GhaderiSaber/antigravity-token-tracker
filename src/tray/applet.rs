@@ -2,8 +2,12 @@
 
 use crate::balancer::BalancerStrategy;
 use crate::storage::models::AccountProfile;
-use crate::tray::icon::{QuotaIndicator, default_icon_cache_dir};
+use crate::tray::icon::QuotaIndicator;
+#[cfg(target_os = "linux")]
+use crate::tray::icon::default_icon_cache_dir;
+#[cfg(target_os = "linux")]
 use ksni::menu::{StandardItem, SubMenu};
+#[cfg(target_os = "linux")]
 use ksni::{Icon, MenuItem, OfflineReason, ToolTip, Tray};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -98,6 +102,8 @@ pub struct AntigravityTray {
     pub cmd_tx: UnboundedSender<TrayCommand>,
 }
 
+#[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")]
 impl AntigravityTray {
     fn snapshot(&self) -> TrayState {
         self.state.lock().expect("tray state lock poisoned").clone()
@@ -108,6 +114,7 @@ impl AntigravityTray {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Tray for AntigravityTray {
     fn id(&self) -> String {
         "antigravity-token-tracker".into()
@@ -352,7 +359,7 @@ impl Tray for AntigravityTray {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

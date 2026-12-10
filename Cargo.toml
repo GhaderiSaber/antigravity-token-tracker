@@ -27,7 +27,6 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 rust-embed = { version = "8.14", features = ["mime-guess"] }
 mime_guess = "2.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
-ksni = "0.3.7"
 fs2 = "0.4"
 inquire = "0.9"
 ratatui = "0.30"
@@ -44,6 +43,12 @@ base64 = "0.22"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+ksni = "0.3.7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tray-icon = "0.21"
+muda = "0.17"
+tao = "0.33"
 
 [dev-dependencies]
 trycmd = "1"

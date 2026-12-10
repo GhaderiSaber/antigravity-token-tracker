@@ -13,8 +13,12 @@ pub enum TrayError {
     #[error("tray lock error: {0}")]
     Lock(#[from] TrayLockError),
     /// Failed to register or update the D-Bus StatusNotifierItem service.
+    #[cfg(target_os = "linux")]
     #[error("D-Bus tray service error: {0}")]
     Dbus(#[from] ksni::Error),
+    /// Failed to initialize or run the native OS tray service.
+    #[error("tray service error: {0}")]
+    Tray(String),
     /// Failed due to an underlying filesystem or I/O error.
     #[error("tray I/O error: {0}")]
     Io(#[from] io::Error),

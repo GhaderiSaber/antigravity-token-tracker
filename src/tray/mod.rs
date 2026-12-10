@@ -3,21 +3,33 @@
 pub mod applet;
 pub mod icon;
 pub mod lock;
+#[cfg(target_os = "macos")]
+pub mod macos;
 
 pub use applet::{AntigravityTray, TrayCommand, TrayState, switchable_accounts};
-pub use icon::{QuotaIndicator, default_icon_cache_dir, ensure_cached_icon_png, render_tray_icon};
+pub use icon::{
+    QuotaIndicator, TrayIconBitmap, default_icon_cache_dir, ensure_cached_icon_png,
+    render_tray_icon,
+};
 pub use lock::{TrayError, TrayLock, TrayLockError, default_lock_path};
+#[cfg(target_os = "macos")]
+pub use macos::run_macos_tray_with_daemon;
 
 use crate::balancer::BalancerStrategy;
-use crate::quota::{AccountQuotaResult, QuotaRefreshPolicy};
+use crate::quota::AccountQuotaResult;
+#[cfg(target_os = "linux")]
+use crate::quota::QuotaRefreshPolicy;
 use crate::shield::models::EgressGeo;
 use crate::storage::StorageManager;
 use crate::storage::models::AccountProfile;
+#[cfg(target_os = "linux")]
 use ksni::TrayMethods;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "linux")]
 use std::time::Duration;
+#[cfg(target_os = "linux")]
 use tokio::sync::mpsc::UnboundedSender;
 
 fn select_active_session_summary(
@@ -125,7 +137,7 @@ pub fn build_tray_state_from_data(input: TrayStateInput<'_>) -> TrayState {
     }
 }
 
-fn build_tray_state_from_quotas_and_geo(
+pub(crate) fn build_tray_state_from_quotas_and_geo(
     quotas: &HashMap<String, AccountQuotaResult>,
     geo_info: &EgressGeo,
     storage: &StorageManager,
@@ -158,7 +170,7 @@ fn build_tray_state_from_quotas_and_geo(
     })
 }
 
-fn build_tray_state_from_snapshot(
+pub(crate) fn build_tray_state_from_snapshot(
     snapshot: &crate::daemon::DaemonTickSnapshot,
     storage: &StorageManager,
     icon_cache_dir: &Path,
@@ -166,6 +178,7 @@ fn build_tray_state_from_snapshot(
     build_tray_state_from_quotas_and_geo(&snapshot.quotas, &snapshot.geo, storage, icon_cache_dir)
 }
 
+#[cfg(target_os = "linux")]
 async fn apply_feed_snapshot(
     snapshot: &crate::daemon::DaemonTickSnapshot,
     storage: &StorageManager,
@@ -182,6 +195,7 @@ async fn apply_feed_snapshot(
     let _ = service.update(|_tray: &mut AntigravityTray| {}).await;
 }
 
+#[cfg(target_os = "linux")]
 async fn refresh_tray_state(
     storage: &StorageManager,
     shared_state: &Arc<Mutex<TrayState>>,
@@ -218,7 +232,7 @@ async fn refresh_tray_state(
     let _ = service.update(|_tray: &mut AntigravityTray| {}).await;
 }
 
-fn toggle_shield_and_broadcast(
+pub(crate) fn toggle_shield_and_broadcast(
     storage: &StorageManager,
     shared_state: &Arc<Mutex<TrayState>>,
 ) -> bool {
@@ -240,7 +254,7 @@ fn toggle_shield_and_broadcast(
     cfg.enabled
 }
 
-fn toggle_balancer_and_broadcast(shared_state: &Arc<Mutex<TrayState>>) -> bool {
+pub(crate) fn toggle_balancer_and_broadcast(shared_state: &Arc<Mutex<TrayState>>) -> bool {
     let mut cfg = crate::balancer::balancer::load_balancer_config();
     cfg.enabled = !cfg.enabled;
     if let Err(err) = crate::balancer::balancer::save_balancer_config(&cfg) {
@@ -259,6 +273,7 @@ fn toggle_balancer_and_broadcast(shared_state: &Arc<Mutex<TrayState>>) -> bool {
     cfg.enabled
 }
 
+#[cfg(target_os = "linux")]
 fn route_notification_action(
     action: &str,
     shared_state: &Arc<Mutex<TrayState>>,
@@ -283,6 +298,7 @@ fn route_notification_action(
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn handle_tray_command(
     cmd: TrayCommand,
     storage: &StorageManager,
@@ -374,6 +390,7 @@ async fn handle_tray_command(
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn wait_for_shutdown(shutdown: &mut Option<tokio::sync::watch::Receiver<bool>>) {
     if let Some(rx) = shutdown {
         if *rx.borrow() {
@@ -385,7 +402,7 @@ async fn wait_for_shutdown(shutdown: &mut Option<tokio::sync::watch::Receiver<bo
     }
 }
 
-async fn wait_for_feed_snapshot(
+pub(crate) async fn wait_for_feed_snapshot(
     feed: &mut Option<tokio::sync::watch::Receiver<Option<crate::daemon::DaemonTickSnapshot>>>,
 ) -> crate::daemon::DaemonTickSnapshot {
     loop {
@@ -404,7 +421,7 @@ async fn wait_for_feed_snapshot(
     }
 }
 
-async fn wait_for_interval_tick(interval: &mut Option<tokio::time::Interval>) {
+pub(crate) async fn wait_for_interval_tick(interval: &mut Option<tokio::time::Interval>) {
     if let Some(iv) = interval.as_mut() {
         iv.tick().await;
     } else {
@@ -455,158 +472,171 @@ pub async fn run_tray_with_feed(
         return Ok(());
     }
 
-    // 1. Singleton lock
-    let _lock = match TrayLock::acquire(lock_path) {
-        Ok(l) => l,
-        Err(TrayLockError::AlreadyRunning(existing_pid)) => {
-            let pid_str = existing_pid
-                .map(|p| format!(" (PID {p})"))
-                .unwrap_or_default();
-            println!(
-                "[Tray] Another tray indicator instance is already active{pid_str}. Exiting duplicate."
-            );
-            return Ok(());
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (interval_secs, lock_path, &mut shutdown, &mut feed);
+        Err(TrayError::Tray(
+            "D-Bus StatusNotifierItem tray is Linux-only; use run_macos_tray_with_daemon on macOS"
+                .into(),
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        // 1. Singleton lock
+        let _lock = match TrayLock::acquire(lock_path) {
+            Ok(l) => l,
+            Err(TrayLockError::AlreadyRunning(existing_pid)) => {
+                let pid_str = existing_pid
+                    .map(|p| format!(" (PID {p})"))
+                    .unwrap_or_default();
+                println!(
+                    "[Tray] Another tray indicator instance is already active{pid_str}. Exiting duplicate."
+                );
+                return Ok(());
+            }
+            Err(TrayLockError::Io(e)) => return Err(TrayLockError::Io(e).into()),
+        };
+
+        // 2. Start background web server
+        tokio::spawn(async move {
+            if let Err(err) = crate::web::server::start_web_server(8765).await {
+                eprintln!("[Tray] Web server failed on port 8765: {err}");
+            }
+        });
+
+        // 3. Instant Initial State from Local Storage (zero network blocking)
+        let storage = StorageManager::default();
+        let registered = storage.load_accounts().unwrap_or_default();
+        let mut accounts_list: Vec<AccountProfile> = registered.accounts.into_values().collect();
+        accounts_list.sort_by(|a, b| a.email.cmp(&b.email));
+
+        let active_email = registered.active_email.clone().or_else(|| {
+            accounts_list
+                .iter()
+                .find(|acc| {
+                    acc.is_current_desktop_session == Some(true)
+                        || acc.is_current_ide_session == Some(true)
+                })
+                .map(|acc| acc.email.clone())
+        });
+
+        let shield_cfg = crate::shield::shield::load_shield_config(storage.config_dir());
+        let bal_cfg = crate::balancer::balancer::load_balancer_config();
+
+        let initial_indicator = QuotaIndicator::Available(100.0);
+        let (icon, icon_name) = render_tray_icon(initial_indicator);
+        if let Err(err) = ensure_cached_icon_png(initial_indicator, &default_icon_cache_dir()) {
+            eprintln!("[Tray] Warning: failed to cache initial tray icon PNG: {err}");
         }
-        Err(TrayLockError::Io(e)) => return Err(TrayLockError::Io(e).into()),
-    };
 
-    // 2. Start background web server
-    tokio::spawn(async move {
-        if let Err(err) = crate::web::server::start_web_server(8765).await {
-            eprintln!("[Tray] Web server failed on port 8765: {err}");
-        }
-    });
+        let initial_state = TrayState {
+            indicator: initial_indicator,
+            active_email,
+            active_summary: "Initializing quota monitor...".to_string(),
+            icon_name,
+            icon_data: Arc::new(icon.data),
+            icon_width: icon.width,
+            icon_height: icon.height,
+            accounts: accounts_list,
+            geo_summary: String::new(),
+            is_restricted: false,
+            is_shield_enabled: shield_cfg.enabled,
+            is_balancer_enabled: bal_cfg.enabled,
+            balancer_strategy: bal_cfg.strategy,
+            backup_candidate: None,
+            account_quotas: HashMap::new(),
+        };
 
-    // 3. Instant Initial State from Local Storage (zero network blocking)
-    let storage = StorageManager::default();
-    let registered = storage.load_accounts().unwrap_or_default();
-    let mut accounts_list: Vec<AccountProfile> = registered.accounts.into_values().collect();
-    accounts_list.sort_by(|a, b| a.email.cmp(&b.email));
+        let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();
+        let shared_state = Arc::new(Mutex::new(initial_state));
+        let tray = AntigravityTray {
+            state: Arc::clone(&shared_state),
+            cmd_tx: cmd_tx.clone(),
+        };
 
-    let active_email = registered.active_email.clone().or_else(|| {
-        accounts_list
-            .iter()
-            .find(|acc| {
-                acc.is_current_desktop_session == Some(true)
-                    || acc.is_current_ide_session == Some(true)
+        // 4. Spawn tray service immediately over DBus (assume_sni_available ensures resilience
+        // if the desktop StatusNotifierWatcher starts slightly after or temporarily disconnects)
+        println!("[Tray] Registering StatusNotifierItem over DBus...");
+        let service = tray.assume_sni_available(true).spawn().await?;
+        println!("[Tray] Registered StatusNotifierItem service.");
+
+        // 5. Event loop driven either by daemon snapshot feed or standalone periodic polling
+        let mut interval = feed
+            .is_none()
+            .then(|| tokio::time::interval(Duration::from_secs(interval_secs.max(1))));
+        #[cfg(unix)]
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+
+        let action_listener_handle = {
+            let action_cmd_tx = cmd_tx.clone();
+            let action_state = Arc::clone(&shared_state);
+            crate::daemon::notifier::spawn_notification_action_listener(move |action| {
+                route_notification_action(&action, &action_state, &action_cmd_tx);
             })
-            .map(|acc| acc.email.clone())
-    });
+        };
 
-    let shield_cfg = crate::shield::shield::load_shield_config(storage.config_dir());
-    let bal_cfg = crate::balancer::balancer::load_balancer_config();
-
-    let initial_indicator = QuotaIndicator::Available(100.0);
-    let (icon, icon_name) = render_tray_icon(initial_indicator);
-    if let Err(err) = ensure_cached_icon_png(initial_indicator, &default_icon_cache_dir()) {
-        eprintln!("[Tray] Warning: failed to cache initial tray icon PNG: {err}");
-    }
-
-    let initial_state = TrayState {
-        indicator: initial_indicator,
-        active_email,
-        active_summary: "Initializing quota monitor...".to_string(),
-        icon_name,
-        icon_data: Arc::new(icon.data),
-        icon_width: icon.width,
-        icon_height: icon.height,
-        accounts: accounts_list,
-        geo_summary: String::new(),
-        is_restricted: false,
-        is_shield_enabled: shield_cfg.enabled,
-        is_balancer_enabled: bal_cfg.enabled,
-        balancer_strategy: bal_cfg.strategy,
-        backup_candidate: None,
-        account_quotas: HashMap::new(),
-    };
-
-    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();
-    let shared_state = Arc::new(Mutex::new(initial_state));
-    let tray = AntigravityTray {
-        state: Arc::clone(&shared_state),
-        cmd_tx: cmd_tx.clone(),
-    };
-
-    // 4. Spawn tray service immediately over DBus (assume_sni_available ensures resilience
-    // if the desktop StatusNotifierWatcher starts slightly after or temporarily disconnects)
-    println!("[Tray] Registering StatusNotifierItem over DBus...");
-    let service = tray.assume_sni_available(true).spawn().await?;
-    println!("[Tray] Registered StatusNotifierItem service.");
-
-    // 5. Event loop driven either by daemon snapshot feed or standalone periodic polling
-    let mut interval = feed
-        .is_none()
-        .then(|| tokio::time::interval(Duration::from_secs(interval_secs.max(1))));
-    #[cfg(unix)]
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-
-    let action_listener_handle = {
-        let action_cmd_tx = cmd_tx.clone();
-        let action_state = Arc::clone(&shared_state);
-        crate::daemon::notifier::spawn_notification_action_listener(move |action| {
-            route_notification_action(&action, &action_state, &action_cmd_tx);
-        })
-    };
-
-    loop {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                println!("\n[Tray] Stopped (SIGINT).");
-                break;
-            }
-            _ = async {
-                #[cfg(unix)]
-                {
-                    sigterm.recv().await;
+        loop {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {
+                    println!("\n[Tray] Stopped (SIGINT).");
+                    break;
                 }
-                #[cfg(not(unix))]
-                {
-                    std::future::pending::<()>().await;
-                }
-            } => {
-                println!("\n[Tray] Stopped (SIGTERM).");
-                break;
-            }
-            () = wait_for_shutdown(&mut shutdown) => {
-                println!("\n[Tray] Stopped (shutdown signal).");
-                break;
-            }
-            cmd = cmd_rx.recv() => {
-                match cmd {
-                    Some(TrayCommand::Quit) | None => {
-                        println!("\n[Tray] Stopped (Quit).");
-                        break;
+                _ = async {
+                    #[cfg(unix)]
+                    {
+                        sigterm.recv().await;
                     }
-                    Some(other_cmd) => {
-                        handle_tray_command(
-                            other_cmd,
-                            &storage,
-                            &shared_state,
-                            &service,
-                            &cmd_tx,
-                        )
-                        .await;
+                    #[cfg(not(unix))]
+                    {
+                        std::future::pending::<()>().await;
+                    }
+                } => {
+                    println!("\n[Tray] Stopped (SIGTERM).");
+                    break;
+                }
+                () = wait_for_shutdown(&mut shutdown) => {
+                    println!("\n[Tray] Stopped (shutdown signal).");
+                    break;
+                }
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(TrayCommand::Quit) | None => {
+                            println!("\n[Tray] Stopped (Quit).");
+                            break;
+                        }
+                        Some(other_cmd) => {
+                            handle_tray_command(
+                                other_cmd,
+                                &storage,
+                                &shared_state,
+                                &service,
+                                &cmd_tx,
+                            )
+                            .await;
+                        }
                     }
                 }
-            }
-            snapshot = wait_for_feed_snapshot(&mut feed) => {
-                apply_feed_snapshot(&snapshot, &storage, &shared_state, &service).await;
-            }
-            () = wait_for_interval_tick(&mut interval) => {
-                refresh_tray_state(
-                    &storage,
-                    &shared_state,
-                    &service,
-                    QuotaRefreshPolicy::ForceRefresh,
-                )
-                .await;
+                snapshot = wait_for_feed_snapshot(&mut feed) => {
+                    apply_feed_snapshot(&snapshot, &storage, &shared_state, &service).await;
+                }
+                () = wait_for_interval_tick(&mut interval) => {
+                    refresh_tray_state(
+                        &storage,
+                        &shared_state,
+                        &service,
+                        QuotaRefreshPolicy::ForceRefresh,
+                    )
+                    .await;
+                }
             }
         }
-    }
 
-    action_listener_handle.abort();
-    service.shutdown().await;
-    Ok(())
+        action_listener_handle.abort();
+        service.shutdown().await;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -751,6 +781,7 @@ mod tests {
         assert_eq!(candidates[0].email, "other@example.com");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_tray_menu_callbacks_emit_commands_without_blocking() {
         use ksni::{MenuItem, Tray};
@@ -859,9 +890,13 @@ mod tests {
         let (tx, rx) = tokio::sync::watch::channel(true);
         drop(tx);
         let res = run_tray(60, Some(&lock_file), Some(rx)).await;
+        #[cfg(target_os = "linux")]
         assert!(res.is_ok() || matches!(res, Err(TrayError::Dbus(_)) | Err(TrayError::Lock(_))));
+        #[cfg(not(target_os = "linux"))]
+        assert!(res.is_ok() || matches!(res, Err(TrayError::Tray(_)) | Err(TrayError::Lock(_))));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_build_tray_state_populates_account_quotas_and_renders_submenu_labels() {
         use ksni::{MenuItem, Tray};
@@ -1114,6 +1149,7 @@ mod tests {
         assert!(found_shield_event, "expected shield_updated SSE event");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_route_notification_action_handles_switch_best_and_open_dashboard() {
         let dir = tempfile::tempdir().unwrap();
@@ -1153,6 +1189,9 @@ mod tests {
         drop(shut_tx);
 
         let res = run_tray_with_feed(60, Some(&lock_file), Some(shut_rx), Some(snap_rx)).await;
+        #[cfg(target_os = "linux")]
         assert!(res.is_ok() || matches!(res, Err(TrayError::Dbus(_)) | Err(TrayError::Lock(_))));
+        #[cfg(not(target_os = "linux"))]
+        assert!(res.is_ok() || matches!(res, Err(TrayError::Tray(_)) | Err(TrayError::Lock(_))));
     }
 }

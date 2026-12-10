@@ -1,10 +1,31 @@
 //! System tray icon rendering and on-disk PNG cache helpers.
 
 use image::{ImageBuffer, ImageError, Rgba};
-use ksni::Icon;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+/// Raw ARGB32 icon bitmap rendered for the system tray.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayIconBitmap {
+    /// Width of the bitmap in pixels.
+    pub width: i32,
+    /// Height of the bitmap in pixels.
+    pub height: i32,
+    /// ARGB32 pixel bytes (`4 * width * height`).
+    pub data: Vec<u8>,
+}
+
+#[cfg(target_os = "linux")]
+impl From<&TrayIconBitmap> for ksni::Icon {
+    fn from(bitmap: &TrayIconBitmap) -> Self {
+        Self {
+            width: bitmap.width,
+            height: bitmap.height,
+            data: bitmap.data.clone(),
+        }
+    }
+}
 
 /// Pixel width and height of rendered StatusNotifierItem tray icons.
 const ICON_SIZE: u32 = 48;
@@ -93,9 +114,9 @@ fn point_in_polygon(x: f32, y: f32, poly: &[(f32, f32)]) -> bool {
     inside
 }
 
-/// Renders an in-memory ARGB32 tray [`Icon`] and icon theme name without performing any disk I/O.
+/// Renders an in-memory ARGB32 tray [`TrayIconBitmap`] and icon theme name without performing any disk I/O.
 #[must_use]
-pub fn render_tray_icon(indicator: QuotaIndicator) -> (Icon, String) {
+pub fn render_tray_icon(indicator: QuotaIndicator) -> (TrayIconBitmap, String) {
     let width = ICON_SIZE as usize;
     let height = ICON_SIZE as usize;
     let center_x = 24.0f32;
@@ -177,7 +198,7 @@ pub fn render_tray_icon(indicator: QuotaIndicator) -> (Icon, String) {
         }
     }
 
-    let icon = Icon {
+    let icon = TrayIconBitmap {
         width: ICON_SIZE as i32,
         height: ICON_SIZE as i32,
         data: argb_data,
