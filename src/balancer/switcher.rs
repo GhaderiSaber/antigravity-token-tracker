@@ -34,6 +34,7 @@ pub fn default_ide_state_db() -> PathBuf {
 
 pub const DESKTOP_FILES_TO_SAVE: &[&str] = &[
     "app_storage.json",
+    "credential-user-scope",
     "Cookies",
     "Network Persistent State",
     "SharedStorage",

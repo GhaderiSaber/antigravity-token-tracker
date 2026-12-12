@@ -64,6 +64,7 @@ pub async fn sync_from_antigravity(
         let mut refresh_tok = existing.refresh_token.clone().unwrap_or_default();
 
         if let Some(kr) = get_desktop_keyring_token().await
+            && (kr.email.is_empty() || kr.email == *d_email)
             && let Some(tok_obj) = kr.data.get("token")
         {
             if let Some(acc) = tok_obj.get("access_token").and_then(|v| v.as_str()) {

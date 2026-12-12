@@ -18,9 +18,31 @@ const SECRET_COLLECTION_IFACE: &str = "org.freedesktop.Secret.Collection";
 #[cfg(target_os = "linux")]
 const SECRET_ITEM_IFACE: &str = "org.freedesktop.Secret.Item";
 const DESKTOP_KEYRING_SERVICE: &str = "gemini";
-const DESKTOP_KEYRING_USERNAME: &str = "antigravity";
+const DESKTOP_KEYRING_USERNAME_UNIFIED: &str = "antigravity-unified";
+const DESKTOP_KEYRING_USERNAME_LEGACY: &str = "antigravity";
+const DESKTOP_KEYRING_USERNAMES: &[&str] = &[
+    DESKTOP_KEYRING_USERNAME_UNIFIED,
+    DESKTOP_KEYRING_USERNAME_LEGACY,
+];
+
+/// Returns the OS keyring username (`"antigravity-unified"` or `"antigravity"`) matching `secret_json_str`.
+#[must_use]
+pub(crate) fn desktop_keyring_target_username(secret_json_str: &str) -> &'static str {
+    let is_unified = serde_json::from_str::<Value>(secret_json_str)
+        .ok()
+        .and_then(|v| v.get("unified").and_then(Value::as_bool))
+        .unwrap_or(false);
+    if is_unified {
+        DESKTOP_KEYRING_USERNAME_UNIFIED
+    } else {
+        DESKTOP_KEYRING_USERNAME_LEGACY
+    }
+}
+
 #[cfg(target_os = "linux")]
-const DESKTOP_KEYRING_LABEL: &str = "Password for 'antigravity' on 'gemini'";
+fn desktop_keyring_label(username: &str) -> String {
+    format!("Password for '{username}' on '{DESKTOP_KEYRING_SERVICE}'")
+}
 
 /// Errors returned when interacting with the OS desktop keyring.
 #[must_use]
@@ -46,10 +68,10 @@ pub(crate) fn open_plain_session_args() -> (&'static str, ZValue<'static>) {
 }
 
 #[cfg(target_os = "linux")]
-fn desktop_search_attributes() -> HashMap<&'static str, &'static str> {
+fn desktop_search_attributes(username: &str) -> HashMap<&'static str, &str> {
     let mut attrs = HashMap::new();
     attrs.insert("service", DESKTOP_KEYRING_SERVICE);
-    attrs.insert("username", DESKTOP_KEYRING_USERNAME);
+    attrs.insert("username", username);
     attrs
 }
 
@@ -75,11 +97,80 @@ async fn open_plain_session(
 #[cfg(target_os = "linux")]
 async fn search_desktop_items(
     service_proxy: &zbus::Proxy<'_>,
+    username: &str,
 ) -> Result<Vec<OwnedObjectPath>, KeyringError> {
     let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = service_proxy
-        .call("SearchItems", &(desktop_search_attributes(),))
+        .call("SearchItems", &(desktop_search_attributes(username),))
         .await?;
     Ok(unlocked)
+}
+
+#[cfg(target_os = "linux")]
+async fn delete_linux_desktop_items(
+    connection: &zbus::Connection,
+    service_proxy: &zbus::Proxy<'_>,
+    username: &str,
+) -> Result<bool, KeyringError> {
+    let unlocked = search_desktop_items(service_proxy, username).await?;
+    let Some(item_path) = unlocked.first() else {
+        return Ok(false);
+    };
+
+    let item_proxy = zbus::Proxy::new(
+        connection,
+        SECRET_SERVICE_DEST,
+        item_path.as_str(),
+        SECRET_ITEM_IFACE,
+    )
+    .await?;
+    let _prompt: OwnedObjectPath = item_proxy.call("Delete", &()).await?;
+    Ok(true)
+}
+
+#[cfg(target_os = "macos")]
+async fn read_macos_keychain_item(username: &str) -> Option<KeyringTokenRecord> {
+    let output = tokio::process::Command::new("security")
+        .args([
+            "find-generic-password",
+            "-s",
+            DESKTOP_KEYRING_SERVICE,
+            "-a",
+            username,
+            "-w",
+        ])
+        .output()
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let raw_val = String::from_utf8(output.stdout).ok()?;
+    parse_keyring_token_record(raw_val.trim())
+}
+
+#[cfg(target_os = "macos")]
+async fn delete_macos_keychain_item(username: &str) -> Result<bool, KeyringError> {
+    let output = tokio::process::Command::new("security")
+        .args([
+            "delete-generic-password",
+            "-s",
+            DESKTOP_KEYRING_SERVICE,
+            "-a",
+            username,
+        ])
+        .output()
+        .await
+        .map_err(|e| KeyringError::Command(e.to_string()))?;
+    if output.status.success() {
+        Ok(true)
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("could not be found") {
+            Ok(false)
+        } else {
+            Err(KeyringError::Command(stderr.trim().to_string()))
+        }
+    }
 }
 
 const GO_KEYRING_B64_PREFIX: &str = "go-keyring-base64:";
@@ -141,7 +232,7 @@ pub async fn probe_keyring_session() -> Result<(), KeyringError> {
     {
         let connection = zbus::Connection::session().await?;
         let (service_proxy, _session_path) = open_plain_session(&connection).await?;
-        let _ = search_desktop_items(&service_proxy).await?;
+        let _ = search_desktop_items(&service_proxy, DESKTOP_KEYRING_USERNAME_UNIFIED).await?;
         Ok(())
     }
 
@@ -175,44 +266,47 @@ pub async fn desktop_keyring_token() -> Option<KeyringTokenRecord> {
     {
         let connection = zbus::Connection::session().await.ok()?;
         let (service_proxy, session_path) = open_plain_session(&connection).await.ok()?;
-        let unlocked = search_desktop_items(&service_proxy).await.ok()?;
-        let item_path = unlocked.first()?;
+        for username in DESKTOP_KEYRING_USERNAMES {
+            let Ok(unlocked) = search_desktop_items(&service_proxy, username).await else {
+                continue;
+            };
+            let Some(item_path) = unlocked.first() else {
+                continue;
+            };
+            let Ok(item_proxy) = zbus::Proxy::new(
+                &connection,
+                SECRET_SERVICE_DEST,
+                item_path.as_str(),
+                SECRET_ITEM_IFACE,
+            )
+            .await
+            else {
+                continue;
+            };
 
-        let item_proxy = zbus::Proxy::new(
-            &connection,
-            SECRET_SERVICE_DEST,
-            item_path.as_str(),
-            SECRET_ITEM_IFACE,
-        )
-        .await
-        .ok()?;
-
-        let secret_res: (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
-            item_proxy.call("GetSecret", &(session_path,)).await.ok()?;
-
-        let raw_val = String::from_utf8(secret_res.2).ok()?;
-        parse_keyring_token_record(&raw_val)
+            if let Ok(secret_res) = item_proxy
+                .call::<_, _, (OwnedObjectPath, Vec<u8>, Vec<u8>, String)>(
+                    "GetSecret",
+                    &(session_path.clone(),),
+                )
+                .await
+                && let Ok(raw_val) = String::from_utf8(secret_res.2)
+                && let Some(rec) = parse_keyring_token_record(&raw_val)
+            {
+                return Some(rec);
+            }
+        }
+        None
     }
 
     #[cfg(target_os = "macos")]
     {
-        let output = tokio::process::Command::new("security")
-            .args([
-                "find-generic-password",
-                "-s",
-                DESKTOP_KEYRING_SERVICE,
-                "-a",
-                DESKTOP_KEYRING_USERNAME,
-                "-w",
-            ])
-            .output()
-            .await
-            .ok()?;
-        if !output.status.success() {
-            return None;
+        for username in DESKTOP_KEYRING_USERNAMES {
+            if let Some(rec) = read_macos_keychain_item(username).await {
+                return Some(rec);
+            }
         }
-        let raw_val = String::from_utf8(output.stdout).ok()?;
-        parse_keyring_token_record(raw_val.trim())
+        None
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -227,11 +321,18 @@ pub async fn desktop_keyring_token() -> Option<KeyringTokenRecord> {
 ///
 /// Returns [`KeyringError`] if the OS keyring write fails.
 pub async fn set_desktop_keyring_secret(secret_json_str: &str) -> Result<(), KeyringError> {
+    let target_username = desktop_keyring_target_username(secret_json_str);
+    let stale_username = if target_username == DESKTOP_KEYRING_USERNAME_UNIFIED {
+        DESKTOP_KEYRING_USERNAME_LEGACY
+    } else {
+        DESKTOP_KEYRING_USERNAME_UNIFIED
+    };
+
     #[cfg(target_os = "linux")]
     {
         let connection = zbus::Connection::session().await?;
         let (service_proxy, session_path) = open_plain_session(&connection).await?;
-        let unlocked = search_desktop_items(&service_proxy).await?;
+        let unlocked = search_desktop_items(&service_proxy, target_username).await?;
 
         let secret_struct = (
             session_path,
@@ -249,31 +350,34 @@ pub async fn set_desktop_keyring_secret(secret_json_str: &str) -> Result<(), Key
             )
             .await?;
             let (): () = item_proxy.call("SetSecret", &(secret_struct,)).await?;
-            return Ok(());
+        } else {
+            let default_col: OwnedObjectPath =
+                service_proxy.call("ReadAlias", &("default",)).await?;
+            let col_proxy = zbus::Proxy::new(
+                &connection,
+                SECRET_SERVICE_DEST,
+                default_col.as_str(),
+                SECRET_COLLECTION_IFACE,
+            )
+            .await?;
+
+            let label = desktop_keyring_label(target_username);
+            let mut item_props = HashMap::new();
+            item_props.insert(
+                "org.freedesktop.Secret.Item.Label",
+                ZValue::from(label.as_str()),
+            );
+            item_props.insert(
+                "org.freedesktop.Secret.Item.Attributes",
+                ZValue::from(desktop_search_attributes(target_username)),
+            );
+
+            let (_item_path, _prompt): (OwnedObjectPath, OwnedObjectPath) = col_proxy
+                .call("CreateItem", &(item_props, secret_struct, true))
+                .await?;
         }
 
-        let default_col: OwnedObjectPath = service_proxy.call("ReadAlias", &("default",)).await?;
-        let col_proxy = zbus::Proxy::new(
-            &connection,
-            SECRET_SERVICE_DEST,
-            default_col.as_str(),
-            SECRET_COLLECTION_IFACE,
-        )
-        .await?;
-
-        let mut item_props = HashMap::new();
-        item_props.insert(
-            "org.freedesktop.Secret.Item.Label",
-            ZValue::from(DESKTOP_KEYRING_LABEL),
-        );
-        item_props.insert(
-            "org.freedesktop.Secret.Item.Attributes",
-            ZValue::from(desktop_search_attributes()),
-        );
-
-        let (_item_path, _prompt): (OwnedObjectPath, OwnedObjectPath) = col_proxy
-            .call("CreateItem", &(item_props, secret_struct, true))
-            .await?;
+        let _ = delete_linux_desktop_items(&connection, &service_proxy, stale_username).await;
         Ok(())
     }
 
@@ -290,7 +394,7 @@ pub async fn set_desktop_keyring_secret(secret_json_str: &str) -> Result<(), Key
                 "-s",
                 DESKTOP_KEYRING_SERVICE,
                 "-a",
-                DESKTOP_KEYRING_USERNAME,
+                target_username,
                 "-w",
                 &encoded_secret,
             ])
@@ -298,6 +402,7 @@ pub async fn set_desktop_keyring_secret(secret_json_str: &str) -> Result<(), Key
             .await
             .map_err(|e| KeyringError::Command(e.to_string()))?;
         if output.status.success() {
+            let _ = delete_macos_keychain_item(stale_username).await;
             Ok(())
         } else {
             Err(KeyringError::Command(
@@ -308,14 +413,14 @@ pub async fn set_desktop_keyring_secret(secret_json_str: &str) -> Result<(), Key
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = secret_json_str;
+        let _ = (secret_json_str, target_username, stale_username);
         Err(KeyringError::Command(
             "keyring unsupported on this platform".to_string(),
         ))
     }
 }
 
-/// Deletes the Antigravity Desktop credential item from the OS keyring if present.
+/// Deletes the Antigravity Desktop credential items from the OS keyring if present.
 ///
 /// # Errors
 ///
@@ -332,45 +437,24 @@ pub async fn clear_desktop_keyring_secret() -> Result<bool, KeyringError> {
         )
         .await?;
 
-        let unlocked = search_desktop_items(&service_proxy).await?;
-        let Some(item_path) = unlocked.first() else {
-            return Ok(false);
-        };
-
-        let item_proxy = zbus::Proxy::new(
-            &connection,
-            SECRET_SERVICE_DEST,
-            item_path.as_str(),
-            SECRET_ITEM_IFACE,
-        )
-        .await?;
-        let _prompt: OwnedObjectPath = item_proxy.call("Delete", &()).await?;
-        Ok(true)
+        let mut deleted = false;
+        for username in DESKTOP_KEYRING_USERNAMES {
+            if delete_linux_desktop_items(&connection, &service_proxy, username).await? {
+                deleted = true;
+            }
+        }
+        Ok(deleted)
     }
 
     #[cfg(target_os = "macos")]
     {
-        let output = tokio::process::Command::new("security")
-            .args([
-                "delete-generic-password",
-                "-s",
-                DESKTOP_KEYRING_SERVICE,
-                "-a",
-                DESKTOP_KEYRING_USERNAME,
-            ])
-            .output()
-            .await
-            .map_err(|e| KeyringError::Command(e.to_string()))?;
-        if output.status.success() {
-            Ok(true)
-        } else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if stderr.contains("could not be found") {
-                Ok(false)
-            } else {
-                Err(KeyringError::Command(stderr.trim().to_string()))
+        let mut deleted = false;
+        for username in DESKTOP_KEYRING_USERNAMES {
+            if delete_macos_keychain_item(username).await? {
+                deleted = true;
             }
         }
+        Ok(deleted)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -382,4 +466,21 @@ pub async fn clear_desktop_keyring_secret() -> Result<bool, KeyringError> {
 #[inline]
 pub async fn get_desktop_keyring_token() -> Option<KeyringTokenRecord> {
     desktop_keyring_token().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_desktop_keyring_target_username_detects_unified() {
+        assert_eq!(
+            desktop_keyring_target_username(r#"{"unified":true,"id_token_email":"a@b.com"}"#),
+            "antigravity-unified"
+        );
+        assert_eq!(
+            desktop_keyring_target_username(r#"{"id_token_email":"a@b.com"}"#),
+            "antigravity"
+        );
+    }
 }
