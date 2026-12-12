@@ -381,7 +381,43 @@ async fn fetch_from_local_session(
     fetch_quota_from_desktop_app(port, csrf).await
 }
 
-async fn post_cloudcode_json(client: &reqwest::Client, url: &str, token: &str) -> Option<Value> {
+/// Formats an HTTP error response from Google CloudCode PA into a concise diagnostic string.
+#[must_use]
+pub(super) fn format_cloudcode_api_error(status: u16, body: &str) -> String {
+    if let Ok(val) = serde_json::from_str::<Value>(body)
+        && let Some(err_obj) = val.get("error")
+    {
+        let api_status = err_obj
+            .get("status")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let msg = err_obj
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        return match (api_status, msg) {
+            (Some(st), Some(m)) => format!("CloudCode API HTTP {status} ({st}): {m}"),
+            (None, Some(m)) => format!("CloudCode API HTTP {status}: {m}"),
+            (Some(st), None) => format!("CloudCode API HTTP {status} ({st})"),
+            (None, None) => format!("CloudCode API HTTP {status}"),
+        };
+    }
+
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        format!("CloudCode API HTTP {status}")
+    } else {
+        format!("CloudCode API HTTP {status}: {trimmed}")
+    }
+}
+
+async fn post_cloudcode_json(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+) -> Result<Value, String> {
     let resp = client
         .post(url)
         .bearer_auth(token)
@@ -389,25 +425,36 @@ async fn post_cloudcode_json(client: &reqwest::Client, url: &str, token: &str) -
         .body("{}")
         .send()
         .await
-        .ok()?;
-    if resp.status().is_success() {
-        resp.json::<Value>().await.ok()
+        .map_err(|e| format!("CloudCode API request failed: {e}"))?;
+    let status = resp.status();
+    if status.is_success() {
+        resp.json::<Value>()
+            .await
+            .map_err(|e| format!("CloudCode API invalid JSON: {e}"))
     } else {
-        None
+        let body = resp.text().await.unwrap_or_default();
+        Err(format_cloudcode_api_error(status.as_u16(), &body))
     }
 }
 
 async fn fetch_from_cloudcode_api(
     account: &mut AccountProfile,
     shared_client: Option<&reqwest::Client>,
-) -> (Option<Value>, Option<Value>) {
+) -> (Option<Value>, Option<Value>, Option<String>) {
     if account.access_token.is_none() && account.refresh_token.is_none() {
-        return (None, None);
+        return (None, None, None);
     }
 
     let (token_opt, updated_acc) = ensure_valid_token(account.clone()).await;
     let Some(token) = token_opt else {
-        return (None, None);
+        return (
+            None,
+            None,
+            Some(
+                "OAuth token expired or invalid. Log into Antigravity and run `agy-token sync`."
+                    .into(),
+            ),
+        );
     };
 
     if updated_acc != *account {
@@ -420,16 +467,18 @@ async fn fetch_from_cloudcode_api(
         None => {
             owned_client = build_quota_http_client();
             let Some(client) = owned_client.as_ref() else {
-                return (None, None);
+                return (None, None, None);
             };
             client
         }
     };
 
-    tokio::join!(
+    let (summary_res, models_res) = tokio::join!(
         post_cloudcode_json(client, QUOTA_SUMMARY_URL, &token),
         post_cloudcode_json(client, QUOTA_MODELS_URL, &token),
-    )
+    );
+    let summary_err = summary_res.as_ref().err().cloned();
+    (summary_res.ok(), models_res.ok(), summary_err)
 }
 
 async fn fetch_account_quota_inner(
@@ -456,8 +505,9 @@ async fn fetch_account_quota_inner(
 
     // Option B: Query Google CloudCode API using OAuth token
     let mut models_data = None;
+    let mut api_error = None;
     if quota_summary_data.is_none() {
-        (quota_summary_data, models_data) =
+        (quota_summary_data, models_data, api_error) =
             fetch_from_cloudcode_api(account, ctx.client.as_ref()).await;
     }
 
@@ -501,9 +551,9 @@ async fn fetch_account_quota_inner(
                 models: Vec::new(),
                 checked_at: now,
                 source: QuotaSource::Live,
-                error: Some(
-                    "Account session inactive. Log into Antigravity to refresh quota.".into(),
-                ),
+                error: Some(api_error.unwrap_or_else(|| {
+                    "Account session inactive. Log into Antigravity to refresh quota.".into()
+                })),
             },
         );
     };

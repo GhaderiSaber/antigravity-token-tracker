@@ -74,6 +74,11 @@ pub fn render_account_table(email: &str, account: &AccountQuotaResult, is_active
     out.push_str(
         "╰──────────────────────────────┴────────────────────┴─────────────────┴──────────────╯\n",
     );
+    if account.groups.is_empty()
+        && let Some(err) = account.error.as_deref().filter(|e| !e.is_empty())
+    {
+        let _ = writeln!(out, "  ⚠ {err}");
+    }
     out
 }
 

@@ -176,6 +176,16 @@ mod tests {
         assert_eq!(acc.email, "test@example.com");
     }
 
+    #[test]
+    fn test_format_cloudcode_api_error_extracts_message() {
+        let body = r#"{"error":{"code":403,"message":"You do not have a valid license of this product.","status":"PERMISSION_DENIED"}}"#;
+        let msg = quota::format_cloudcode_api_error(403, body);
+        assert_eq!(
+            msg,
+            "CloudCode API HTTP 403 (PERMISSION_DENIED): You do not have a valid license of this product."
+        );
+    }
+
     static CACHE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn sample_snapshot(group_name: &str, weekly_pct: f64, checked_at: f64) -> QuotaSnapshot {
