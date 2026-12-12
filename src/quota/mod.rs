@@ -186,6 +186,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_parse_available_models_quota() {
+        let avail_json = json!({
+            "models": {
+                "gemini-2.5-pro": {
+                    "displayName": "Gemini 2.5 Pro",
+                    "modelProvider": "MODEL_PROVIDER_GOOGLE",
+                    "quotaInfo": { "remainingFraction": 0.75, "resetTime": "2026-12-12T15:00:00Z" }
+                },
+                "gemini-3-flash": {
+                    "displayName": "Gemini 3 Flash",
+                    "modelProvider": "MODEL_PROVIDER_GOOGLE",
+                    "quotaInfo": { "remainingFraction": 1.0 }
+                },
+                "tab_flash_lite_vertex": {
+                    "modelProvider": "MODEL_PROVIDER_GOOGLE",
+                    "quotaInfo": { "remainingFraction": 0.1 }
+                },
+                "claude-sonnet-4": {
+                    "displayName": "Claude Sonnet 4",
+                    "modelProvider": "MODEL_PROVIDER_ANTHROPIC",
+                    "quotaInfo": { "remainingFraction": 0.9 }
+                }
+            }
+        });
+
+        let (groups, models) = quota::parse_available_models_quota(&avail_json);
+        assert_eq!(models.len(), 4);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].display_name, "Gemini Models");
+        assert_eq!(
+            groups[0].weekly.as_ref().and_then(|w| w.remaining_percent),
+            Some(75.0)
+        );
+        assert_eq!(groups[1].display_name, "Claude and GPT models");
+        assert_eq!(
+            groups[1].weekly.as_ref().and_then(|w| w.remaining_percent),
+            Some(90.0)
+        );
+    }
+
     static CACHE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn sample_snapshot(group_name: &str, weekly_pct: f64, checked_at: f64) -> QuotaSnapshot {

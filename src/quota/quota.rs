@@ -25,11 +25,15 @@ pub const QUOTA_SUMMARY_URL: &str =
 pub const QUOTA_MODELS_URL: &str =
     "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 
+/// Fallback endpoint returning available models and per-model `quotaInfo` (used by unified auth accounts).
+pub const QUOTA_AVAILABLE_MODELS_URL: &str =
+    "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
+
 /// Time-to-live in seconds for in-memory cached quota results.
 pub const CACHE_TTL_SECONDS: f64 = 600.0;
 
 const QUOTA_HTTP_TIMEOUT_SECS: u64 = 12;
-const QUOTA_USER_AGENT: &str = "antigravity/2.16.0";
+const QUOTA_USER_AGENT: &str = "antigravity/2.40.0";
 
 static QUOTA_CACHE: LazyLock<Mutex<HashMap<String, (f64, AccountQuotaResult)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -335,6 +339,117 @@ pub fn parse_models_quota(models_data: &Value) -> Vec<ModelQuota> {
     parsed_models
 }
 
+fn round_percent(fraction: f64) -> f64 {
+    ((fraction * 100.0) * 100.0).round() / 100.0
+}
+
+fn build_group_from_model_entries(
+    display_name: &str,
+    bucket_id: &str,
+    entries: &[(String, f64, Option<String>)],
+) -> Option<QuotaGroup> {
+    let (_, min_frac, min_reset) = entries.iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
+
+    let pct = round_percent(*min_frac);
+    let bucket = QuotaBucket {
+        bucket_id: Some(bucket_id.to_string()),
+        window: Some("weekly".to_string()),
+        display_name: Some("Weekly Limit Remaining".to_string()),
+        remaining_fraction: Some(*min_frac),
+        remaining_percent: Some(pct),
+        reset_time: Some(min_reset.clone().unwrap_or_default()),
+        description: None,
+        ..Default::default()
+    };
+
+    Some(QuotaGroup {
+        display_name: display_name.to_string(),
+        description: None,
+        weekly: Some(bucket),
+        five_hour: None,
+    })
+}
+
+/// Synthesizes grouped and per-model quota records from a `fetchAvailableModels` response.
+#[must_use]
+pub fn parse_available_models_quota(data: &Value) -> (Vec<QuotaGroup>, Vec<ModelQuota>) {
+    let Some(models_obj) = data.get("models").and_then(Value::as_object) else {
+        return (Vec::new(), Vec::new());
+    };
+
+    let mut keys: Vec<&String> = models_obj.keys().collect();
+    keys.sort();
+
+    let mut parsed_models = Vec::new();
+    let mut gemini_chat: Vec<(String, f64, Option<String>)> = Vec::new();
+    let mut gemini_tab: Vec<(String, f64, Option<String>)> = Vec::new();
+    let mut third_party: Vec<(String, f64, Option<String>)> = Vec::new();
+
+    for model_id in keys {
+        let Some(entry) = models_obj.get(model_id) else {
+            continue;
+        };
+        let Some(frac) = entry
+            .get("quotaInfo")
+            .and_then(|q| q.get("remainingFraction"))
+            .and_then(Value::as_f64)
+        else {
+            continue;
+        };
+        let reset = entry
+            .get("quotaInfo")
+            .and_then(|q| q.get("resetTime"))
+            .and_then(Value::as_str)
+            .map(String::from);
+
+        parsed_models.push(ModelQuota {
+            model_id: model_id.clone(),
+            remaining_fraction: Some(frac),
+            remaining_percent: Some(round_percent(frac)),
+            reset_time: Some(reset.clone().unwrap_or_default()),
+        });
+
+        let provider = entry
+            .get("modelProvider")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let lower_id = model_id.to_lowercase();
+        let is_third_party = provider == "MODEL_PROVIDER_ANTHROPIC"
+            || provider == "MODEL_PROVIDER_OPENAI"
+            || lower_id.contains("claude")
+            || lower_id.contains("gpt");
+
+        let item = (model_id.clone(), frac, reset);
+        if is_third_party {
+            third_party.push(item);
+        } else if lower_id.starts_with("tab_") {
+            gemini_tab.push(item);
+        } else {
+            gemini_chat.push(item);
+        }
+    }
+
+    let gemini_entries = if gemini_chat.is_empty() {
+        &gemini_tab
+    } else {
+        &gemini_chat
+    };
+
+    let mut groups = Vec::new();
+    if let Some(g) =
+        build_group_from_model_entries("Gemini Models", "gemini-weekly", gemini_entries)
+    {
+        groups.push(g);
+    }
+    if let Some(g) =
+        build_group_from_model_entries("Claude and GPT models", "3p-weekly", &third_party)
+    {
+        groups.push(g);
+    }
+
+    (groups, parsed_models)
+}
+
 enum QuotaSource {
     Live,
     Cached,
@@ -437,24 +552,31 @@ async fn post_cloudcode_json(
     }
 }
 
+enum CloudCodeQuotaFetch {
+    Structured {
+        summary: Value,
+        models: Option<Value>,
+    },
+    AvailableModels {
+        groups: Vec<QuotaGroup>,
+        models: Vec<ModelQuota>,
+    },
+    Unavailable(Option<String>),
+}
+
 async fn fetch_from_cloudcode_api(
     account: &mut AccountProfile,
     shared_client: Option<&reqwest::Client>,
-) -> (Option<Value>, Option<Value>, Option<String>) {
+) -> CloudCodeQuotaFetch {
     if account.access_token.is_none() && account.refresh_token.is_none() {
-        return (None, None, None);
+        return CloudCodeQuotaFetch::Unavailable(None);
     }
 
     let (token_opt, updated_acc) = ensure_valid_token(account.clone()).await;
     let Some(token) = token_opt else {
-        return (
-            None,
-            None,
-            Some(
-                "OAuth token expired or invalid. Log into Antigravity and run `agy-token sync`."
-                    .into(),
-            ),
-        );
+        return CloudCodeQuotaFetch::Unavailable(Some(
+            "OAuth token expired or invalid. Log into Antigravity and run `agy-token sync`.".into(),
+        ));
     };
 
     if updated_acc != *account {
@@ -467,7 +589,7 @@ async fn fetch_from_cloudcode_api(
         None => {
             owned_client = build_quota_http_client();
             let Some(client) = owned_client.as_ref() else {
-                return (None, None, None);
+                return CloudCodeQuotaFetch::Unavailable(None);
             };
             client
         }
@@ -477,8 +599,23 @@ async fn fetch_from_cloudcode_api(
         post_cloudcode_json(client, QUOTA_SUMMARY_URL, &token),
         post_cloudcode_json(client, QUOTA_MODELS_URL, &token),
     );
-    let summary_err = summary_res.as_ref().err().cloned();
-    (summary_res.ok(), models_res.ok(), summary_err)
+    match summary_res {
+        Ok(summary) => CloudCodeQuotaFetch::Structured {
+            summary,
+            models: models_res.ok(),
+        },
+        Err(summary_err) => {
+            if let Ok(avail_val) =
+                post_cloudcode_json(client, QUOTA_AVAILABLE_MODELS_URL, &token).await
+            {
+                let (groups, models) = parse_available_models_quota(&avail_val);
+                if !groups.is_empty() || !models.is_empty() {
+                    return CloudCodeQuotaFetch::AvailableModels { groups, models };
+                }
+            }
+            CloudCodeQuotaFetch::Unavailable(Some(summary_err))
+        }
+    }
 }
 
 async fn fetch_account_quota_inner(
@@ -497,21 +634,29 @@ async fn fetch_account_quota_inner(
     }
 
     // Option A / A2: Active Desktop App or IDE session
-    let mut quota_summary_data =
-        fetch_from_local_session(ctx.desktop_session.as_ref(), &email).await;
-    if quota_summary_data.is_none() {
-        quota_summary_data = fetch_from_local_session(ctx.ide_session.as_ref(), &email).await;
+    let mut local_summary = fetch_from_local_session(ctx.desktop_session.as_ref(), &email).await;
+    if local_summary.is_none() {
+        local_summary = fetch_from_local_session(ctx.ide_session.as_ref(), &email).await;
     }
 
-    // Option B: Query Google CloudCode API using OAuth token
-    let mut models_data = None;
     let mut api_error = None;
-    if quota_summary_data.is_none() {
-        (quota_summary_data, models_data, api_error) =
-            fetch_from_cloudcode_api(account, ctx.client.as_ref()).await;
-    }
+    let parsed_live = if let Some(summary_val) = local_summary {
+        Some((parse_quota_summary(&summary_val), Vec::new()))
+    } else {
+        match fetch_from_cloudcode_api(account, ctx.client.as_ref()).await {
+            CloudCodeQuotaFetch::Structured { summary, models } => Some((
+                parse_quota_summary(&summary),
+                models.as_ref().map(parse_models_quota).unwrap_or_default(),
+            )),
+            CloudCodeQuotaFetch::AvailableModels { groups, models } => Some((groups, models)),
+            CloudCodeQuotaFetch::Unavailable(err) => {
+                api_error = err;
+                None
+            }
+        }
+    };
 
-    let Some(summary_val) = quota_summary_data else {
+    let Some((parsed_groups, parsed_models)) = parsed_live else {
         // Fallback to persistent last-known quota or historical JSONL snapshot
         let mut last_known = account.last_known_quota.clone();
         if last_known.as_ref().is_none_or(|k| k.groups.is_empty()) {
@@ -557,12 +702,6 @@ async fn fetch_account_quota_inner(
             },
         );
     };
-
-    let parsed_groups = parse_quota_summary(&summary_val);
-    let parsed_models = models_data
-        .as_ref()
-        .map(parse_models_quota)
-        .unwrap_or_default();
 
     let result = build_quota_result(
         account,
