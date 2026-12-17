@@ -1,6 +1,7 @@
 //! System tray menu, state snapshot, and command channel definitions.
 
 use crate::balancer::BalancerStrategy;
+use crate::quota::GeminiPoolSummary;
 use crate::storage::models::AccountProfile;
 use crate::tray::icon::QuotaIndicator;
 #[cfg(target_os = "linux")]
@@ -63,6 +64,25 @@ pub struct TrayState {
     pub backup_candidate: Option<(String, f64)>,
     /// Primary weekly quota percentage keyed by lowercase account email.
     pub account_quotas: HashMap<String, f64>,
+    /// Combined Weekly Gemini quota summary across all accounts.
+    pub pool_summary: GeminiPoolSummary,
+}
+
+/// Formats the combined Weekly Gemini pool summary for tray menu display.
+#[must_use]
+pub fn format_pool_summary_label(summary: &GeminiPoolSummary) -> String {
+    if summary.accounts_counted == 0 {
+        return "📊 Gemini Pool: No quota data".to_string();
+    }
+    let unit = if summary.accounts_counted == 1 {
+        "acct"
+    } else {
+        "accts"
+    };
+    format!(
+        "📊 Gemini Pool: {:.1}% left · {:.1}% used ({} {unit})",
+        summary.remaining_pct, summary.consumed_pct, summary.accounts_counted
+    )
 }
 
 /// Filters registered accounts to those eligible for manual switching.
@@ -210,6 +230,15 @@ impl Tray for AntigravityTray {
                 activate: Box::new(|tray: &mut Self| {
                     tray.send_cmd(TrayCommand::OpenDashboard);
                 }),
+                ..Default::default()
+            }
+            .into(),
+        );
+
+        items.push(
+            StandardItem {
+                label: format_pool_summary_label(&st.pool_summary),
+                enabled: false,
                 ..Default::default()
             }
             .into(),
@@ -403,6 +432,7 @@ mod tests {
             balancer_strategy: BalancerStrategy::ExpiryFirst,
             backup_candidate: Some(("backup@example.com".into(), 87.5)),
             account_quotas,
+            pool_summary: GeminiPoolSummary::default(),
         };
 
         let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -435,6 +465,27 @@ mod tests {
                 "⚡ Switch to MixCase@Example.COM (42.3%)",
                 "⚡ Switch to unpolled@example.com",
             ]
+        );
+    }
+
+    #[test]
+    fn test_format_pool_summary_label() {
+        let two = crate::quota::GeminiPoolSummary {
+            accounts_counted: 2,
+            total_capacity_pct: 200.0,
+            remaining_pct: 120.0,
+            consumed_pct: 80.0,
+            remaining_share_pct: 60.0,
+        };
+        assert_eq!(
+            format_pool_summary_label(&two),
+            "📊 Gemini Pool: 120.0% left · 80.0% used (2 accts)"
+        );
+
+        let empty = crate::quota::GeminiPoolSummary::default();
+        assert_eq!(
+            format_pool_summary_label(&empty),
+            "📊 Gemini Pool: No quota data"
         );
     }
 }

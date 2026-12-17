@@ -4,7 +4,7 @@ use crate::daemon::DaemonRunOptions;
 use crate::quota::QuotaRefreshPolicy;
 use crate::storage::StorageManager;
 use crate::storage::models::AccountProfile;
-use crate::tray::applet::{TrayCommand, TrayState, switchable_accounts};
+use crate::tray::applet::{TrayCommand, TrayState, format_pool_summary_label, switchable_accounts};
 use crate::tray::icon::{
     QuotaIndicator, default_icon_cache_dir, ensure_cached_icon_png, render_tray_icon,
 };
@@ -95,6 +95,13 @@ fn build_macos_menu(state: &TrayState) -> Result<(Menu, HashMap<MenuId, TrayComm
         summary_label,
         true,
         Some(TrayCommand::OpenDashboard),
+    )?;
+    add_item(
+        &menu,
+        &mut actions,
+        format_pool_summary_label(&state.pool_summary),
+        false,
+        None,
     )?;
 
     // 3. Switch Account Submenu
@@ -405,6 +412,7 @@ pub fn run_macos_tray_with_daemon(
         balancer_strategy: bal_cfg.strategy,
         backup_candidate: None,
         account_quotas: HashMap::new(),
+        pool_summary: crate::quota::GeminiPoolSummary::default(),
     };
 
     let mut event_loop = EventLoopBuilder::<MacTrayEvent>::with_user_event().build();

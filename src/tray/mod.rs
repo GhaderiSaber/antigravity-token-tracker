@@ -118,6 +118,8 @@ pub fn build_tray_state_from_data(input: TrayStateInput<'_>) -> TrayState {
         })
         .collect();
 
+    let pool_summary = crate::quota::compute_gemini_pool_summary(input.quotas);
+
     TrayState {
         indicator,
         active_email,
@@ -134,6 +136,7 @@ pub fn build_tray_state_from_data(input: TrayStateInput<'_>) -> TrayState {
         balancer_strategy: input.balancer_strategy,
         backup_candidate: input.backup_candidate,
         account_quotas,
+        pool_summary,
     }
 }
 
@@ -546,6 +549,7 @@ pub async fn run_tray_with_feed(
             balancer_strategy: bal_cfg.strategy,
             backup_candidate: None,
             account_quotas: HashMap::new(),
+            pool_summary: crate::quota::GeminiPoolSummary::default(),
         };
 
         let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();
@@ -1193,5 +1197,73 @@ mod tests {
         assert!(res.is_ok() || matches!(res, Err(TrayError::Dbus(_)) | Err(TrayError::Lock(_))));
         #[cfg(not(target_os = "linux"))]
         assert!(res.is_ok() || matches!(res, Err(TrayError::Tray(_)) | Err(TrayError::Lock(_))));
+    }
+
+    #[test]
+    fn test_build_tray_state_populates_pool_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut quotas = HashMap::new();
+        quotas.insert(
+            "a@example.com".to_string(),
+            AccountQuotaResult {
+                email: "a@example.com".to_string(),
+                name: String::new(),
+                tier: "Standard".to_string(),
+                is_current_ide_session: false,
+                is_current_desktop_session: true,
+                groups: vec![crate::quota::QuotaGroup {
+                    display_name: "Gemini Models".to_string(),
+                    description: None,
+                    weekly: Some(crate::quota::QuotaBucket {
+                        remaining_percent: Some(70.0),
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                }],
+                models: Vec::new(),
+                checked_at: 0.0,
+                is_cached: false,
+                error: None,
+            },
+        );
+        quotas.insert(
+            "b@example.com".to_string(),
+            AccountQuotaResult {
+                email: "b@example.com".to_string(),
+                name: String::new(),
+                tier: "Standard".to_string(),
+                is_current_ide_session: false,
+                is_current_desktop_session: false,
+                groups: vec![crate::quota::QuotaGroup {
+                    display_name: "Gemini Pro".to_string(),
+                    description: None,
+                    weekly: Some(crate::quota::QuotaBucket {
+                        remaining_percent: Some(50.0),
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                }],
+                models: Vec::new(),
+                checked_at: 0.0,
+                is_cached: false,
+                error: None,
+            },
+        );
+
+        let geo = EgressGeo::default();
+        let state = build_tray_state_from_data(TrayStateInput {
+            quotas: &quotas,
+            accounts: Vec::new(),
+            geo_info: &geo,
+            is_shield_enabled: false,
+            is_balancer_enabled: false,
+            balancer_strategy: BalancerStrategy::ExpiryFirst,
+            backup_candidate: None,
+            icon_cache_dir: dir.path(),
+        });
+
+        assert_eq!(state.pool_summary.accounts_counted, 2);
+        assert!((state.pool_summary.remaining_pct - 120.0).abs() < 1e-6);
+        assert!((state.pool_summary.consumed_pct - 80.0).abs() < 1e-6);
     }
 }
