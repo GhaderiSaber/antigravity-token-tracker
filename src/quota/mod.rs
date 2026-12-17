@@ -11,14 +11,14 @@ pub use burnrate::{
     format_burnrate_tray_summary, format_depletion_clock, format_eta_countdown, load_snapshots,
 };
 pub use models::{
-    AccountQuotaResult, AccountVelocity, ModelQuota, MultiwindowVelocity, PoolBurnrates,
-    QuotaBucket, QuotaGroup, QuotaRefreshPolicy, QuotaSnapshot,
+    AccountQuotaResult, AccountVelocity, GeminiPoolSummary, ModelQuota, MultiwindowVelocity,
+    PoolBurnrates, QuotaBucket, QuotaGroup, QuotaRefreshPolicy, QuotaSnapshot,
 };
 pub use quota::{
     CACHE_TTL_SECONDS, QUOTA_MODELS_URL, QUOTA_SUMMARY_URL, QuotaFetchContext, clear_quota_cache,
-    fetch_account_quota, fetch_account_quota_with_context, fetch_accounts_quota_with_context,
-    fetch_all_accounts_quota, get_historical_quota, historical_quota, historical_quota_from_file,
-    parse_models_quota, parse_quota_summary,
+    compute_gemini_pool_summary, fetch_account_quota, fetch_account_quota_with_context,
+    fetch_accounts_quota_with_context, fetch_all_accounts_quota, get_historical_quota,
+    historical_quota, historical_quota_from_file, parse_models_quota, parse_quota_summary,
 };
 
 #[cfg(test)]
@@ -446,5 +446,135 @@ mod tests {
         assert_eq!(batch_public.len(), 3);
         assert!(batch_public["batch-cached@example.com"].is_cached);
         assert!(batch_public["batch-hist@example.com"].is_cached);
+    }
+
+    #[tokio::test]
+    async fn test_cached_fallback_preserves_api_error_on_token_failure() {
+        clear_quota_cache();
+        let mut accounts = std::collections::HashMap::new();
+        accounts.insert(
+            "expired-cached@example.com".to_string(),
+            AccountProfile {
+                email: "expired-cached@example.com".to_string(),
+                name: Some("Expired User".to_string()),
+                access_token: Some("invalid-expired-token".to_string()),
+                last_known_quota: Some(sample_snapshot("Gemini Models", 100.0, 1_700_000_000.0)),
+                ..Default::default()
+            },
+        );
+
+        let ctx = QuotaFetchContext::new();
+        let (results, _) = quota::fetch_accounts_quota_with_history(
+            &mut accounts,
+            QuotaRefreshPolicy::ForceRefresh,
+            &ctx,
+            None,
+        )
+        .await;
+
+        let res = &results["expired-cached@example.com"];
+        assert!(res.is_cached);
+        assert_eq!(res.groups.len(), 1);
+        assert!(
+            res.error
+                .as_deref()
+                .is_some_and(|e| e.contains("OAuth token expired or invalid")),
+            "expected preserved token error on cached fallback, got: {:?}",
+            res.error
+        );
+    }
+
+    fn account_with_groups(email: &str, groups: Vec<QuotaGroup>) -> AccountQuotaResult {
+        AccountQuotaResult {
+            email: email.to_string(),
+            name: String::new(),
+            tier: "Standard".to_string(),
+            is_current_ide_session: false,
+            is_current_desktop_session: false,
+            groups,
+            models: Vec::new(),
+            checked_at: 0.0,
+            is_cached: false,
+            error: None,
+        }
+    }
+
+    fn gemini_group(name: &str, weekly_pct: Option<f64>) -> QuotaGroup {
+        QuotaGroup {
+            display_name: name.to_string(),
+            description: None,
+            weekly: weekly_pct.map(|pct| QuotaBucket {
+                remaining_percent: Some(pct),
+                ..Default::default()
+            }),
+            five_hour: None,
+        }
+    }
+
+    #[test]
+    fn test_compute_gemini_pool_summary() {
+        // 1. Empty map -> zeros, no NaN
+        let empty = std::collections::HashMap::new();
+        let empty_summary = compute_gemini_pool_summary(&empty);
+        assert_eq!(empty_summary.accounts_counted, 0);
+        assert_eq!(empty_summary.total_capacity_pct, 0.0);
+        assert_eq!(empty_summary.remaining_pct, 0.0);
+        assert_eq!(empty_summary.consumed_pct, 0.0);
+        assert_eq!(empty_summary.remaining_share_pct, 0.0);
+
+        // 2. Two accounts: 70% and 50% -> 120% remaining, 80% consumed, 200% total, 60% share
+        let mut two = std::collections::HashMap::new();
+        two.insert(
+            "a@example.com".to_string(),
+            account_with_groups("a@example.com", vec![gemini_group("Gemini Models", Some(70.0))]),
+        );
+        two.insert(
+            "b@example.com".to_string(),
+            account_with_groups("b@example.com", vec![gemini_group("Gemini 2.5 Pro", Some(50.0))]),
+        );
+        let two_summary = compute_gemini_pool_summary(&two);
+        assert_eq!(two_summary.accounts_counted, 2);
+        assert!((two_summary.total_capacity_pct - 200.0).abs() < 1e-6);
+        assert!((two_summary.remaining_pct - 120.0).abs() < 1e-6);
+        assert!((two_summary.consumed_pct - 80.0).abs() < 1e-6);
+        assert!((two_summary.remaining_share_pct - 60.0).abs() < 1e-6);
+
+        // 3. Excludes non-Gemini / missing weekly, clamps out-of-bounds, skips NaN, deduplicates multiple Gemini groups
+        let mut mixed = std::collections::HashMap::new();
+        mixed.insert(
+            "claude-only@example.com".to_string(),
+            account_with_groups("claude-only@example.com", vec![gemini_group("Claude 3.7", Some(90.0))]),
+        );
+        mixed.insert(
+            "no-weekly@example.com".to_string(),
+            account_with_groups("no-weekly@example.com", vec![gemini_group("Gemini Models", None)]),
+        );
+        mixed.insert(
+            "nan@example.com".to_string(),
+            account_with_groups("nan@example.com", vec![gemini_group("Gemini Models", Some(f64::NAN))]),
+        );
+        mixed.insert(
+            "clamped-high@example.com".to_string(),
+            account_with_groups("clamped-high@example.com", vec![gemini_group("Gemini Models", Some(120.0))]),
+        );
+        mixed.insert(
+            "clamped-low@example.com".to_string(),
+            account_with_groups("clamped-low@example.com", vec![gemini_group("Gemini Models", Some(-5.0))]),
+        );
+        mixed.insert(
+            "multi-gemini@example.com".to_string(),
+            account_with_groups(
+                "multi-gemini@example.com",
+                vec![
+                    gemini_group("Gemini Flash", Some(40.0)),
+                    gemini_group("Gemini Pro", Some(80.0)),
+                ],
+            ),
+        );
+        let mixed_summary = compute_gemini_pool_summary(&mixed);
+        assert_eq!(mixed_summary.accounts_counted, 3);
+        assert!((mixed_summary.total_capacity_pct - 300.0).abs() < 1e-6);
+        assert!((mixed_summary.remaining_pct - 140.0).abs() < 1e-6);
+        assert!((mixed_summary.consumed_pct - 160.0).abs() < 1e-6);
     }
 }

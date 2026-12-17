@@ -1,5 +1,5 @@
 use super::burnrate::default_history_file;
-use super::models::{AccountQuotaResult, QuotaRefreshPolicy};
+use super::models::{AccountQuotaResult, GeminiPoolSummary, QuotaRefreshPolicy};
 use crate::auth::{
     DiscoveredSession, discover_antigravity_desktop_app, discover_antigravity_ide,
     ensure_valid_token, fetch_quota_from_desktop_app,
@@ -681,7 +681,7 @@ async fn fetch_account_quota_inner(
                     models: lk.models,
                     checked_at: lk.checked_at.unwrap_or(now),
                     source: QuotaSource::Cached,
-                    error: None,
+                    error: api_error,
                 },
             );
             insert_quota_cache(email, now, &result);
@@ -840,4 +840,48 @@ pub async fn fetch_all_accounts_quota(
         let _ = save_accounts(&registry);
     }
     results
+}
+
+/// Computes the combined Weekly Gemini quota summary across all accounts with valid Gemini data.
+#[must_use]
+pub fn compute_gemini_pool_summary(
+    quotas: &HashMap<String, AccountQuotaResult>,
+) -> GeminiPoolSummary {
+    let mut accounts_counted: usize = 0;
+    let mut remaining_pct: f64 = 0.0;
+
+    for account in quotas.values() {
+        let gemini_weekly = account.groups.iter().find_map(|group| {
+            if group.display_name.to_lowercase().contains("gemini") {
+                group
+                    .weekly
+                    .as_ref()
+                    .and_then(|bucket| bucket.remaining_percent)
+                    .filter(|pct| pct.is_finite())
+            } else {
+                None
+            }
+        });
+
+        if let Some(pct) = gemini_weekly {
+            accounts_counted += 1;
+            remaining_pct += pct.clamp(0.0, 100.0);
+        }
+    }
+
+    if accounts_counted == 0 {
+        return GeminiPoolSummary::default();
+    }
+
+    let total_capacity_pct = accounts_counted as f64 * 100.0;
+    let consumed_pct = (total_capacity_pct - remaining_pct).max(0.0);
+    let remaining_share_pct = ((remaining_pct / total_capacity_pct) * 100.0).clamp(0.0, 100.0);
+
+    GeminiPoolSummary {
+        accounts_counted,
+        total_capacity_pct,
+        remaining_pct,
+        consumed_pct,
+        remaining_share_pct,
+    }
 }

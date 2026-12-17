@@ -82,3 +82,18 @@ pub struct PoolBurnrates {
     pub accounts: HashMap<String, MultiwindowVelocity>,
     pub snapshot_count: usize,
 }
+
+/// Combined Weekly Gemini quota summary across all accounts with recorded Gemini data.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+pub struct GeminiPoolSummary {
+    /// Number of accounts with a valid Weekly Gemini quota reading.
+    pub accounts_counted: usize,
+    /// Total combined pool capacity in percentage points (`accounts_counted * 100.0`).
+    pub total_capacity_pct: f64,
+    /// Sum of remaining Weekly Gemini quota across counted accounts.
+    pub remaining_pct: f64,
+    /// Sum of consumed Weekly Gemini quota across counted accounts (`total_capacity_pct - remaining_pct`).
+    pub consumed_pct: f64,
+    /// Remaining share of the combined pool in `[0.0, 100.0]` for progress-bar rendering.
+    pub remaining_share_pct: f64,
+}
