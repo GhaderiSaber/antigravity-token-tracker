@@ -275,6 +275,9 @@ mod tests {
             &ShieldConfig::default(),
             &BalancerConfig::default(),
         );
-        assert!(rendered.contains("No Gemini quota data"), "output:\n{rendered}");
+        assert!(
+            rendered.contains("No Gemini quota data"),
+            "output:\n{rendered}"
+        );
     }
 }

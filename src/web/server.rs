@@ -247,7 +247,7 @@ async fn get_quota_handler(Query(params): Query<QuotaQueryParams>) -> Json<serde
 
     Json(json!({
         "accounts": analyzed,
-        "pool_summary": quota_pool_summary_value(&analyzed),
+        "pool_summary": quota_pool_summary_value(&all_quotas),
         "recommendation": rec,
         "failover": failover_info,
         "active_sessions": active_sessions_dict,
@@ -622,5 +622,38 @@ mod tests {
         assert_eq!(val["remaining_pct"], 120.0);
         assert_eq!(val["consumed_pct"], 80.0);
         assert_eq!(val["remaining_share_pct"], 60.0);
+    }
+
+    #[test]
+    fn test_pool_summary_excludes_unrecorded_weekly_before_lifecycle_backfill() {
+        let mut raw = HashMap::new();
+        raw.insert(
+            "empty@example.com".to_string(),
+            AccountQuotaResult {
+                email: "empty@example.com".to_string(),
+                name: String::new(),
+                tier: "Standard".to_string(),
+                is_current_ide_session: false,
+                is_current_desktop_session: false,
+                groups: vec![QuotaGroup {
+                    display_name: "Gemini Models".to_string(),
+                    description: None,
+                    weekly: Some(QuotaBucket {
+                        remaining_percent: None,
+                        remaining_fraction: None,
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                }],
+                models: Vec::new(),
+                checked_at: 0.0,
+                is_cached: false,
+                error: None,
+            },
+        );
+
+        let val = quota_pool_summary_value(&raw);
+        assert_eq!(val["accounts_counted"], 0);
+        assert_eq!(val["consumed_pct"], 0.0);
     }
 }

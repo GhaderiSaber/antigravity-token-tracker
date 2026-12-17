@@ -526,11 +526,17 @@ mod tests {
         let mut two = std::collections::HashMap::new();
         two.insert(
             "a@example.com".to_string(),
-            account_with_groups("a@example.com", vec![gemini_group("Gemini Models", Some(70.0))]),
+            account_with_groups(
+                "a@example.com",
+                vec![gemini_group("Gemini Models", Some(70.0))],
+            ),
         );
         two.insert(
             "b@example.com".to_string(),
-            account_with_groups("b@example.com", vec![gemini_group("Gemini 2.5 Pro", Some(50.0))]),
+            account_with_groups(
+                "b@example.com",
+                vec![gemini_group("Gemini 2.5 Pro", Some(50.0))],
+            ),
         );
         let two_summary = compute_gemini_pool_summary(&two);
         assert_eq!(two_summary.accounts_counted, 2);
@@ -543,23 +549,38 @@ mod tests {
         let mut mixed = std::collections::HashMap::new();
         mixed.insert(
             "claude-only@example.com".to_string(),
-            account_with_groups("claude-only@example.com", vec![gemini_group("Claude 3.7", Some(90.0))]),
+            account_with_groups(
+                "claude-only@example.com",
+                vec![gemini_group("Claude 3.7", Some(90.0))],
+            ),
         );
         mixed.insert(
             "no-weekly@example.com".to_string(),
-            account_with_groups("no-weekly@example.com", vec![gemini_group("Gemini Models", None)]),
+            account_with_groups(
+                "no-weekly@example.com",
+                vec![gemini_group("Gemini Models", None)],
+            ),
         );
         mixed.insert(
             "nan@example.com".to_string(),
-            account_with_groups("nan@example.com", vec![gemini_group("Gemini Models", Some(f64::NAN))]),
+            account_with_groups(
+                "nan@example.com",
+                vec![gemini_group("Gemini Models", Some(f64::NAN))],
+            ),
         );
         mixed.insert(
             "clamped-high@example.com".to_string(),
-            account_with_groups("clamped-high@example.com", vec![gemini_group("Gemini Models", Some(120.0))]),
+            account_with_groups(
+                "clamped-high@example.com",
+                vec![gemini_group("Gemini Models", Some(120.0))],
+            ),
         );
         mixed.insert(
             "clamped-low@example.com".to_string(),
-            account_with_groups("clamped-low@example.com", vec![gemini_group("Gemini Models", Some(-5.0))]),
+            account_with_groups(
+                "clamped-low@example.com",
+                vec![gemini_group("Gemini Models", Some(-5.0))],
+            ),
         );
         mixed.insert(
             "multi-gemini@example.com".to_string(),

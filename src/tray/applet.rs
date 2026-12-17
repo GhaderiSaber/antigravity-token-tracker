@@ -388,6 +388,44 @@ impl Tray for AntigravityTray {
     }
 }
 
+#[cfg(test)]
+mod common_tests {
+    use super::*;
+
+    #[test]
+    fn test_format_pool_summary_label() {
+        let two = crate::quota::GeminiPoolSummary {
+            accounts_counted: 2,
+            total_capacity_pct: 200.0,
+            remaining_pct: 120.0,
+            consumed_pct: 80.0,
+            remaining_share_pct: 60.0,
+        };
+        assert_eq!(
+            format_pool_summary_label(&two),
+            "📊 Gemini Pool: 120.0% left · 80.0% used (2 accts)"
+        );
+
+        let one = crate::quota::GeminiPoolSummary {
+            accounts_counted: 1,
+            total_capacity_pct: 100.0,
+            remaining_pct: 75.0,
+            consumed_pct: 25.0,
+            remaining_share_pct: 75.0,
+        };
+        assert_eq!(
+            format_pool_summary_label(&one),
+            "📊 Gemini Pool: 75.0% left · 25.0% used (1 acct)"
+        );
+
+        let empty = crate::quota::GeminiPoolSummary::default();
+        assert_eq!(
+            format_pool_summary_label(&empty),
+            "📊 Gemini Pool: No quota data"
+        );
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -465,27 +503,6 @@ mod tests {
                 "⚡ Switch to MixCase@Example.COM (42.3%)",
                 "⚡ Switch to unpolled@example.com",
             ]
-        );
-    }
-
-    #[test]
-    fn test_format_pool_summary_label() {
-        let two = crate::quota::GeminiPoolSummary {
-            accounts_counted: 2,
-            total_capacity_pct: 200.0,
-            remaining_pct: 120.0,
-            consumed_pct: 80.0,
-            remaining_share_pct: 60.0,
-        };
-        assert_eq!(
-            format_pool_summary_label(&two),
-            "📊 Gemini Pool: 120.0% left · 80.0% used (2 accts)"
-        );
-
-        let empty = crate::quota::GeminiPoolSummary::default();
-        assert_eq!(
-            format_pool_summary_label(&empty),
-            "📊 Gemini Pool: No quota data"
         );
     }
 }
