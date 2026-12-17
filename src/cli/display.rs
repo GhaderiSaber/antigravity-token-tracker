@@ -1,5 +1,6 @@
 use crate::balancer::models::BalancerConfig;
 use crate::quota::models::AccountQuotaResult;
+use crate::quota::quota::compute_gemini_pool_summary;
 use crate::shield::models::{EgressGeo, ShieldConfig};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -74,9 +75,7 @@ pub fn render_account_table(email: &str, account: &AccountQuotaResult, is_active
     out.push_str(
         "╰──────────────────────────────┴────────────────────┴─────────────────┴──────────────╯\n",
     );
-    if account.groups.is_empty()
-        && let Some(err) = account.error.as_deref().filter(|e| !e.is_empty())
-    {
+    if let Some(err) = account.error.as_deref().filter(|e| !e.is_empty()) {
         let _ = writeln!(out, "  ⚠ {err}");
     }
     out
@@ -105,6 +104,29 @@ pub fn render_status_dashboard(
         "│ IP: {} {} ({}, {}) | Status: {:<20} │",
         geo_info.flag, geo_info.ip, geo_info.city, geo_info.country_code, safe_badge
     );
+    out.push_str(
+        "╰──────────────────────────────────────────────────────────────────────────────╯\n\n",
+    );
+
+    // 1.5. Combined Gemini Pool Summary
+    let pool = compute_gemini_pool_summary(all_quotas);
+    out.push_str(
+        "╭─ 📊 Gemini Combined Pool ────────────────────────────────────────────────────╮\n",
+    );
+    if pool.accounts_counted == 0 {
+        let _ = writeln!(out, "│ {:<76} │", "No Gemini quota data recorded");
+    } else {
+        let unit = if pool.accounts_counted == 1 {
+            "account"
+        } else {
+            "accounts"
+        };
+        let summary_line = format!(
+            "Remaining: {:.1}% | Consumed: {:.1}% | Total: {:.1}% ({} {unit})",
+            pool.remaining_pct, pool.consumed_pct, pool.total_capacity_pct, pool.accounts_counted
+        );
+        let _ = writeln!(out, "│ {summary_line:<76} │");
+    }
     out.push_str(
         "╰──────────────────────────────────────────────────────────────────────────────╯\n\n",
     );
@@ -147,4 +169,112 @@ pub fn render_status_dashboard(
     );
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quota::models::{QuotaBucket, QuotaGroup};
+
+    #[test]
+    fn test_render_account_table_displays_error_with_cached_groups() {
+        let account = AccountQuotaResult {
+            email: "user@example.com".to_string(),
+            name: String::new(),
+            tier: "Standard".to_string(),
+            is_current_ide_session: false,
+            is_current_desktop_session: true,
+            groups: vec![QuotaGroup {
+                display_name: "Gemini Models".to_string(),
+                description: None,
+                weekly: Some(QuotaBucket {
+                    remaining_percent: Some(100.0),
+                    status_badge: Some("HEALTHY".to_string()),
+                    ..Default::default()
+                }),
+                five_hour: None,
+            }],
+            models: Vec::new(),
+            checked_at: 0.0,
+            is_cached: true,
+            error: Some("OAuth token expired or invalid.".to_string()),
+        };
+
+        let rendered = render_account_table("user@example.com", &account, true);
+        assert!(rendered.contains("Gemini Models"));
+        assert!(rendered.contains("⚠ OAuth token expired or invalid."));
+    }
+
+    #[test]
+    fn test_render_status_dashboard_shows_combined_gemini_pool() {
+        let mut quotas = HashMap::new();
+        quotas.insert(
+            "a@example.com".to_string(),
+            AccountQuotaResult {
+                email: "a@example.com".to_string(),
+                name: String::new(),
+                tier: "Standard".to_string(),
+                is_current_ide_session: false,
+                is_current_desktop_session: true,
+                groups: vec![QuotaGroup {
+                    display_name: "Gemini Models".to_string(),
+                    description: None,
+                    weekly: Some(QuotaBucket {
+                        remaining_percent: Some(70.0),
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                }],
+                models: Vec::new(),
+                checked_at: 0.0,
+                is_cached: false,
+                error: None,
+            },
+        );
+        quotas.insert(
+            "b@example.com".to_string(),
+            AccountQuotaResult {
+                email: "b@example.com".to_string(),
+                name: String::new(),
+                tier: "Standard".to_string(),
+                is_current_ide_session: false,
+                is_current_desktop_session: false,
+                groups: vec![QuotaGroup {
+                    display_name: "Gemini Pro".to_string(),
+                    description: None,
+                    weekly: Some(QuotaBucket {
+                        remaining_percent: Some(50.0),
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                }],
+                models: Vec::new(),
+                checked_at: 0.0,
+                is_cached: false,
+                error: None,
+            },
+        );
+
+        let rendered = render_status_dashboard(
+            &quotas,
+            &EgressGeo::default(),
+            &ShieldConfig::default(),
+            &BalancerConfig::default(),
+        );
+        assert!(rendered.contains("120.0%"), "output:\n{rendered}");
+        assert!(rendered.contains("80.0%"), "output:\n{rendered}");
+        assert!(rendered.contains("200.0%"), "output:\n{rendered}");
+        assert!(rendered.contains("2 accounts"), "output:\n{rendered}");
+    }
+
+    #[test]
+    fn test_render_status_dashboard_empty_pool_fallback() {
+        let rendered = render_status_dashboard(
+            &HashMap::new(),
+            &EgressGeo::default(),
+            &ShieldConfig::default(),
+            &BalancerConfig::default(),
+        );
+        assert!(rendered.contains("No Gemini quota data"), "output:\n{rendered}");
+    }
 }
