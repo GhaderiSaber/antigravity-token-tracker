@@ -7,7 +7,8 @@ use crate::balancer::switcher::{SwitchSurface, switch_to_account};
 use crate::daemon::doctor::run_doctor_suite;
 use crate::daemon::failover::{get_active_sessions, get_failover_status};
 use crate::quota::burnrate::{calculate_pool_burnrates, load_snapshots};
-use crate::quota::quota::fetch_all_accounts_quota;
+use crate::quota::models::AccountQuotaResult;
+use crate::quota::quota::{compute_gemini_pool_summary, fetch_all_accounts_quota};
 use crate::shield::geo::get_ip_geo;
 use crate::shield::models::{ShieldAction, ShieldMode};
 use crate::shield::shield::{
@@ -170,6 +171,10 @@ async fn sse_handler() -> Sse<impl tokio_stream::Stream<Item = Result<Event, Inf
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+fn quota_pool_summary_value(quotas: &HashMap<String, AccountQuotaResult>) -> serde_json::Value {
+    json!(compute_gemini_pool_summary(quotas))
+}
+
 async fn get_quota_handler(Query(params): Query<QuotaQueryParams>) -> Json<serde_json::Value> {
     let force = params.force.unwrap_or(false);
     let all_quotas = fetch_all_accounts_quota(force).await;
@@ -242,6 +247,7 @@ async fn get_quota_handler(Query(params): Query<QuotaQueryParams>) -> Json<serde
 
     Json(json!({
         "accounts": analyzed,
+        "pool_summary": quota_pool_summary_value(&analyzed),
         "recommendation": rec,
         "failover": failover_info,
         "active_sessions": active_sessions_dict,
@@ -553,4 +559,68 @@ pub async fn start_web_server(port: u16) -> Result<(), WebError> {
     println!("\n[Antigravity Token Dashboard] Serving at http://localhost:{port}/");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quota::models::{AccountQuotaResult, QuotaBucket, QuotaGroup};
+
+    #[test]
+    fn test_pool_summary_json_serialization() {
+        let mut quotas = HashMap::new();
+        quotas.insert(
+            "a@example.com".to_string(),
+            AccountQuotaResult {
+                email: "a@example.com".to_string(),
+                name: String::new(),
+                tier: "Standard".to_string(),
+                is_current_ide_session: false,
+                is_current_desktop_session: false,
+                groups: vec![QuotaGroup {
+                    display_name: "Gemini Models".to_string(),
+                    description: None,
+                    weekly: Some(QuotaBucket {
+                        remaining_percent: Some(70.0),
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                }],
+                models: Vec::new(),
+                checked_at: 0.0,
+                is_cached: false,
+                error: None,
+            },
+        );
+        quotas.insert(
+            "b@example.com".to_string(),
+            AccountQuotaResult {
+                email: "b@example.com".to_string(),
+                name: String::new(),
+                tier: "Standard".to_string(),
+                is_current_ide_session: false,
+                is_current_desktop_session: false,
+                groups: vec![QuotaGroup {
+                    display_name: "Gemini Pro".to_string(),
+                    description: None,
+                    weekly: Some(QuotaBucket {
+                        remaining_percent: Some(50.0),
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                }],
+                models: Vec::new(),
+                checked_at: 0.0,
+                is_cached: false,
+                error: None,
+            },
+        );
+
+        let val = quota_pool_summary_value(&quotas);
+        assert_eq!(val["accounts_counted"], 2);
+        assert_eq!(val["total_capacity_pct"], 200.0);
+        assert_eq!(val["remaining_pct"], 120.0);
+        assert_eq!(val["consumed_pct"], 80.0);
+        assert_eq!(val["remaining_share_pct"], 60.0);
+    }
 }
