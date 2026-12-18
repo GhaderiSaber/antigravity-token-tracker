@@ -1,13 +1,23 @@
 import React from 'react';
-import { Shield, RefreshCw, Zap, Stethoscope, Globe, Clock, Sun, Moon } from 'lucide-react';
+import {
+  Shield,
+  RefreshCw,
+  Zap,
+  Stethoscope,
+  TrendingUp,
+  Calendar,
+  Sun,
+  Moon,
+  SlidersHorizontal
+} from 'lucide-react';
 
 export default function Header({
   data,
   isRefreshing,
+  activeDrawer,
+  onToggleDrawer,
   onRefresh,
   onSwitchBest,
-  onToggleShield,
-  onToggleBalancer,
   onOpenDiagnostics,
   lastSyncedTime,
   syncInterval,
@@ -27,155 +37,164 @@ export default function Header({
 
   const ipStr = geo?.ip || 'Checking...';
   const flag = geo?.flag || '🌐';
-  const location = geo?.city ? `${geo.city}, ${geo.country_code}` : (geo?.country_name || '');
   const isRestricted = Boolean(geo?.is_restricted);
 
-  const diffSec = Math.floor((Date.now() - (lastSyncedTime || Date.now())) / 1000);
-  const syncedText = diffSec < 5 ? 'Synced: just now' : `Synced: ${diffSec}s ago`;
+  const diffSec = Math.max(0, Math.floor((now.getTime() - (lastSyncedTime || now.getTime())) / 1000));
+  const syncedText = diffSec < 5 ? 'just now' : `${diffSec}s ago`;
+
+  const pillBase =
+    'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-mono font-semibold border transition-colors';
+  const pillIdle =
+    'border-slate-200 dark:border-white/[0.09] bg-white dark:bg-white/[0.03] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20 hover:text-slate-900 dark:hover:text-white';
+  const pillActive =
+    'border-sky-400/60 dark:border-sky-400/50 bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300';
 
   return (
-    <header className="mb-6 pb-4 border-b border-slate-200 dark:border-slate-800/80 transition-colors">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        {/* Brand */}
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 bg-gradient-to-br from-blue-600 to-indigo-600 text-white rounded-xl flex items-center justify-center text-xl shadow-md shadow-blue-500/20">
-            ⚡
+    <header className="mb-5 pb-3.5 border-b border-slate-200/80 dark:border-white/[0.07]">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Brand + Live status */}
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-sky-500/20">
+            <Zap className="w-4 h-4 fill-current" />
           </div>
           <div>
-            <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-              Antigravity Token & Quota Commander
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-              Weekly Account Token & Quota Lifecycle Monitor
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+                Antigravity Telemetry
+              </h1>
+              <span
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono border border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300"
+                title={sseConnected ? 'Real-time SSE stream connected (/api/events)' : 'Polling fallback'}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    sseConnected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
+                  }`}
+                />
+                <span>{sseConnected ? 'LIVE' : 'POLL'}</span>
+                <span className="text-slate-400 dark:text-slate-500">· {syncedText}</span>
+              </span>
+            </div>
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 hidden sm:block">
+              Active Session &amp; Combined Gemini Quota Command Center
             </p>
           </div>
         </div>
 
-        {/* Controls */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* IP Egress Badge */}
+        {/* Compact Header Pill Dock */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
-            onClick={() => window.open('https://ipwho.is', '_blank')}
-            title={`Egress: ${ipStr} | ${geo?.country_name || ''} (${geo?.isp || 'Direct'})\nClick to test IP`}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono font-medium border transition-all ${
-              isRestricted
-                ? 'border-rose-400 text-rose-700 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-300 animate-pulse'
-                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-blue-400 shadow-sm'
+            type="button"
+            onClick={() => onToggleDrawer('shield')}
+            aria-expanded={activeDrawer === 'shield'}
+            className={`${pillBase} ${
+              activeDrawer === 'shield'
+                ? pillActive
+                : isRestricted
+                ? 'border-rose-400/60 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 animate-pulse'
+                : isShieldOn
+                ? 'border-emerald-200 dark:border-emerald-500/25 bg-emerald-50/70 dark:bg-emerald-500/[0.07] text-emerald-700 dark:text-emerald-300'
+                : pillIdle
             }`}
           >
             <span>{flag}</span>
-            <span className="font-semibold">{ipStr}</span>
-            {location && <span className="opacity-70 text-[11px]">({location})</span>}
+            <span className="tabular-nums">{ipStr}</span>
+            <Shield className="w-3 h-3 opacity-80" />
+            <span>{isShieldOn ? 'ON' : 'OFF'}</span>
           </button>
 
-          {/* Shield Toggle */}
           <button
-            onClick={onToggleShield}
-            title={isShieldOn ? 'IP Shield ACTIVE: Click to toggle.' : 'IP Shield OFF: Click to enable.'}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono font-semibold border transition-all shadow-sm ${
-              isShieldOn
-                ? 'border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:border-blue-400'
-                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-400 hover:text-slate-700'
+            type="button"
+            onClick={() => onToggleDrawer('balancer')}
+            aria-expanded={activeDrawer === 'balancer'}
+            className={`${pillBase} ${
+              activeDrawer === 'balancer'
+                ? pillActive
+                : isBalOn
+                ? 'border-purple-200 dark:border-purple-500/30 bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-300'
+                : pillIdle
             }`}
           >
-            <Shield className="w-3.5 h-3.5 text-blue-500" />
-            <span>Shield: {isShieldOn ? 'ACTIVE' : 'OFF'}</span>
-          </button>
-
-          {/* Balancer Toggle */}
-          <button
-            onClick={onToggleBalancer}
-            title={isBalOn ? `Auto-Balancer: ${stratName}. Click to toggle.` : 'Auto-Balancer OFF.'}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono font-semibold border transition-all shadow-sm ${
-              isBalOn
-                ? 'border-purple-200 dark:border-purple-900 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:border-purple-400'
-                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-400 hover:text-slate-700'
-            }`}
-          >
-            <span className="text-sm">🔄</span>
+            <SlidersHorizontal className="w-3 h-3" />
             <span>Balancer: {isBalOn ? stratName : 'OFF'}</span>
           </button>
 
-          {/* Diagnostics Modal Button */}
           <button
-            onClick={onOpenDiagnostics}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 shadow-sm transition-all"
+            type="button"
+            onClick={() => onToggleDrawer('trend')}
+            aria-expanded={activeDrawer === 'trend'}
+            className={`${pillBase} ${activeDrawer === 'trend' ? pillActive : pillIdle}`}
           >
-            <Stethoscope className="w-3.5 h-3.5 text-purple-500" />
-            <span>Diagnostics</span>
+            <TrendingUp className="w-3 h-3 text-sky-400" />
+            <span>24h Trend</span>
           </button>
 
-          {/* Theme Switcher Button */}
           <button
+            type="button"
+            onClick={() => onToggleDrawer('resets')}
+            aria-expanded={activeDrawer === 'resets'}
+            className={`${pillBase} ${activeDrawer === 'resets' ? pillActive : pillIdle}`}
+          >
+            <Calendar className="w-3 h-3 text-emerald-400" />
+            <span>Resets</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenDiagnostics}
+            className={`${pillBase} ${pillIdle}`}
+          >
+            <Stethoscope className="w-3 h-3 text-purple-400" />
+            <span>Doctor</span>
+          </button>
+
+          <select
+            value={syncInterval}
+            onChange={(e) => onIntervalChange(Number(e.target.value))}
+            aria-label="Auto-sync interval"
+            title="Auto-sync interval"
+            className="bg-white dark:bg-white/[0.03] border border-slate-200 dark:border-white/[0.09] text-slate-600 dark:text-slate-300 text-[11px] font-mono rounded-full px-2.5 py-1.5 outline-none focus:border-sky-400 cursor-pointer"
+          >
+            <option value={60}>1m</option>
+            <option value={120}>2m</option>
+            <option value={300}>5m</option>
+            <option value={600}>10m</option>
+            <option value={0}>Manual</option>
+          </select>
+
+          <button
+            type="button"
             onClick={onToggleTheme}
             title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 shadow-sm transition-all"
+            aria-label="Toggle color theme"
+            className={`${pillBase} ${pillIdle}`}
           >
             {theme === 'dark' ? (
               <Sun className="w-3.5 h-3.5 text-amber-400" />
             ) : (
               <Moon className="w-3.5 h-3.5 text-indigo-500" />
             )}
-            <span className="hidden sm:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
           </button>
 
-          {/* Refresh Button */}
           <button
+            type="button"
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-400 shadow-sm transition-all disabled:opacity-50"
+            title="Force refresh all accounts"
+            className={`${pillBase} ${pillIdle} disabled:opacity-50`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-blue-500' : ''}`} />
-            <span>Refresh</span>
+            <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin text-sky-400' : ''}`} />
+            <span className="hidden sm:inline">Refresh</span>
           </button>
 
-          {/* Switch Best Button */}
           <button
+            type="button"
             onClick={onSwitchBest}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/20 hover:opacity-95 transition-all active:scale-95"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-sm shadow-sky-500/25 transition-colors active:scale-95"
           >
-            <Zap className="w-3.5 h-3.5 fill-current" />
-            <span>Auto-Switch Best</span>
+            <Zap className="w-3 h-3 fill-current" />
+            <span>Switch Best</span>
           </button>
-        </div>
-      </div>
-
-      {/* Sub-bar with Live Clocks and Interval Control */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mt-3 pt-3 text-xs text-slate-500 dark:text-slate-400 font-mono">
-        <div className="flex items-center gap-4">
-          <span className="flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5 text-slate-400" />
-            Local: <strong className="text-slate-700 dark:text-slate-200">{now.toLocaleTimeString()}</strong>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <Globe className="w-3.5 h-3.5 text-slate-400" />
-            UTC: <strong className="text-slate-700 dark:text-slate-200">{now.toISOString().substring(11, 19)}</strong>
-          </span>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <span
-            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900"
-            title={sseConnected ? "Real-time push stream connected (/api/events)" : "SSE disconnected - using polling"}
-          >
-            <span className={`w-1.5 h-1.5 rounded-full ${sseConnected ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-            <span>{sseConnected ? 'Live SSE' : 'Polling'}</span>
-          </span>
-          <span>{syncedText}</span>
-          <label className="flex items-center gap-1.5">
-            <span>Auto-Sync:</span>
-            <select
-              value={syncInterval}
-              onChange={(e) => onIntervalChange(Number(e.target.value))}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs rounded px-2 py-0.5 outline-none focus:border-blue-500 shadow-sm"
-            >
-              <option value={60}>1m</option>
-              <option value={120}>2m</option>
-              <option value={300}>5m (Safe)</option>
-              <option value={600}>10m (Ultra-Safe)</option>
-              <option value={0}>Off</option>
-            </select>
-          </label>
         </div>
       </div>
     </header>
