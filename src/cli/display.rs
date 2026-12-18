@@ -13,6 +13,11 @@ pub fn format_progress_bar(pct: f64) -> String {
     format!("{:.1}% [{}{}]", pct, "█".repeat(filled), "░".repeat(empty))
 }
 
+fn is_removed_third_party_group(display_name: &str) -> bool {
+    let lower = display_name.to_lowercase();
+    lower.contains("claude") || lower.contains("gpt")
+}
+
 #[must_use]
 pub fn render_account_table(email: &str, account: &AccountQuotaResult, is_active: bool) -> String {
     let mut out = String::new();
@@ -35,14 +40,20 @@ pub fn render_account_table(email: &str, account: &AccountQuotaResult, is_active
         "├──────────────────────────────┼────────────────────┼─────────────────┼──────────────┤\n",
     );
 
-    if account.groups.is_empty() {
+    let visible_groups: Vec<_> = account
+        .groups
+        .iter()
+        .filter(|g| !is_removed_third_party_group(&g.display_name))
+        .collect();
+
+    if visible_groups.is_empty() {
         let _ = writeln!(
             out,
             "│ {:<28} │ {:<18} │ {:<15} │ {:<12} │",
             "No quota recorded", "-", "-", "NO DATA"
         );
     } else {
-        for g in &account.groups {
+        for g in visible_groups {
             let g_name = if g.display_name.len() > 28 {
                 format!("{}...", &g.display_name[..25])
             } else {
@@ -277,6 +288,50 @@ mod tests {
         );
         assert!(
             rendered.contains("No Gemini quota data"),
+            "output:\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn test_render_account_table_hides_claude_and_gpt_groups() {
+        let account = AccountQuotaResult {
+            email: "user@example.com".to_string(),
+            name: String::new(),
+            tier: "Standard".to_string(),
+            is_current_ide_session: false,
+            is_current_desktop_session: true,
+            groups: vec![
+                QuotaGroup {
+                    display_name: "Gemini Models".to_string(),
+                    description: None,
+                    weekly: Some(QuotaBucket {
+                        remaining_percent: Some(75.0),
+                        status_badge: Some("HEALTHY".to_string()),
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                },
+                QuotaGroup {
+                    display_name: "Claude and GPT models".to_string(),
+                    description: None,
+                    weekly: Some(QuotaBucket {
+                        remaining_percent: Some(100.0),
+                        status_badge: Some("HEALTHY".to_string()),
+                        ..Default::default()
+                    }),
+                    five_hour: None,
+                },
+            ],
+            models: Vec::new(),
+            checked_at: 0.0,
+            is_cached: false,
+            error: None,
+        };
+
+        let rendered = render_account_table("user@example.com", &account, true);
+        assert!(rendered.contains("Gemini Models"), "output:\n{rendered}");
+        assert!(
+            !rendered.contains("Claude and GPT models"),
             "output:\n{rendered}"
         );
     }

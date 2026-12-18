@@ -6,9 +6,14 @@ export default function ModelDrawer({ models, now }) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
 
-  if (!models || models.length === 0) return null;
+  const visibleModels = (models || []).filter((m) => {
+    const id = (m.modelId || '').toLowerCase();
+    return !id.includes('claude') && !id.includes('gpt');
+  });
 
-  const filtered = models.filter((m) => {
+  if (visibleModels.length === 0) return null;
+
+  const filtered = visibleModels.filter((m) => {
     if (!query) return true;
     return (m.modelId || '').toLowerCase().includes(query.toLowerCase());
   });
@@ -34,7 +39,7 @@ export default function ModelDrawer({ models, now }) {
         onClick={() => setIsOpen(!isOpen)}
         className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 transition-all font-medium shadow-sm"
       >
-        <span>🔍 Individual Model Quotas ({models.length} Models)</span>
+        <span>🔍 Individual Model Quotas ({visibleModels.length} Models)</span>
         {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
       </button>
 
@@ -47,7 +52,7 @@ export default function ModelDrawer({ models, now }) {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter models (e.g. 'claude', 'gemini-3', 'flash')..."
+              placeholder="Filter models (e.g. 'gemini-3', 'flash', 'pro')..."
               className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs rounded-lg pl-8 pr-3 py-1.5 text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:border-blue-500 font-mono shadow-sm"
             />
           </div>

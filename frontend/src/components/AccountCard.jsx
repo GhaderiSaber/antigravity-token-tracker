@@ -152,14 +152,20 @@ export default function AccountCard({ account, now, onSwitchAccount }) {
       </div>
 
       {/* Quota Groups Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {(!account.groups || account.groups.length === 0) && (
-          <div className="col-span-full py-6 text-center text-xs text-slate-400 italic">
-            No quota data recorded yet. Log into Antigravity with this account to snapshot session & quota.
-          </div>
-        )}
+      {(() => {
+        const visibleGroups = (account.groups || []).filter((g) => {
+          const name = (g.displayName || '').toLowerCase();
+          return !name.includes('claude') && !name.includes('gpt');
+        });
+        return (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {visibleGroups.length === 0 && (
+              <div className="col-span-full py-6 text-center text-xs text-slate-400 italic">
+                No quota data recorded yet. Log into Antigravity with this account to snapshot session & quota.
+              </div>
+            )}
 
-        {(account.groups || []).map((g) => {
+            {visibleGroups.map((g) => {
           const w = g.weekly;
           const f = g.fiveHour;
           const wPct = w?.remainingPercent || 0;
@@ -230,7 +236,9 @@ export default function AccountCard({ account, now, onSwitchAccount }) {
             </div>
           );
         })}
-      </div>
+          </div>
+        );
+      })()}
 
       {/* Model Breakdown Accordion */}
       <ModelDrawer models={account.models} now={now} />
