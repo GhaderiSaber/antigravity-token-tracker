@@ -33,11 +33,11 @@ export default function KpiSummaryRow({ data, now }) {
   const isShieldOn = Boolean(shield?.enabled);
   const isRestricted = Boolean(geo?.is_restricted);
   const pool = data?.pool_summary;
-  const poolCount = pool?.accounts_counted || 0;
-  const poolRemaining = pool?.remaining_pct || 0;
-  const poolConsumed = pool?.consumed_pct || 0;
-  const poolTotal = pool?.total_capacity_pct || 0;
-  const poolShare = Math.min(100, Math.max(0, pool?.remaining_share_pct || 0));
+  const poolCount = Number.isFinite(pool?.accounts_counted) ? pool.accounts_counted : 0;
+  const poolRemaining = Number.isFinite(pool?.remaining_pct) ? pool.remaining_pct : 0;
+  const poolConsumed = Number.isFinite(pool?.consumed_pct) ? pool.consumed_pct : 0;
+  const poolTotal = Number.isFinite(pool?.total_capacity_pct) ? pool.total_capacity_pct : 0;
+  const poolShare = Math.min(100, Math.max(0, Number.isFinite(pool?.remaining_share_pct) ? pool.remaining_share_pct : 0));
 
   function getBarColor(pct) {
     if (pct <= 1.0) return 'bg-rose-500';

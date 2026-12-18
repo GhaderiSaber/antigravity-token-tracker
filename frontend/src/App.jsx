@@ -394,7 +394,7 @@ export default function App() {
           No accounts matched the current filter or search query.
         </div>
       ) : (
-        <div className="space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           {filteredAccounts.map((acc) => (
             <AccountCard
               key={acc.email}
