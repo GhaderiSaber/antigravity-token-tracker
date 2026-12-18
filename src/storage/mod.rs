@@ -257,4 +257,92 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_merge_quota_updates_preserves_newer_login_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = StorageManager::new(dir.path());
+
+        let mut initial = AccountsRegistry::default();
+        initial.accounts.insert(
+            "simdatone@example.com".to_string(),
+            AccountProfile {
+                email: "simdatone@example.com".to_string(),
+                access_token: Some("new-access".to_string()),
+                refresh_token: Some("new-refresh".to_string()),
+                updated_at: Some(200.0),
+                ..Default::default()
+            },
+        );
+        initial.accounts.insert(
+            "normal@example.com".to_string(),
+            AccountProfile {
+                email: "normal@example.com".to_string(),
+                access_token: Some("old-access".to_string()),
+                refresh_token: Some("normal-refresh".to_string()),
+                updated_at: Some(100.0),
+                ..Default::default()
+            },
+        );
+        storage.save_accounts(&initial).unwrap();
+
+        let mut fetched = std::collections::HashMap::new();
+        fetched.insert(
+            "simdatone@example.com".to_string(),
+            AccountProfile {
+                email: "simdatone@example.com".to_string(),
+                access_token: Some("old-access".to_string()),
+                refresh_token: Some("old-refresh".to_string()),
+                updated_at: Some(100.0),
+                last_known_quota: Some(QuotaSnapshot {
+                    checked_at: Some(150.0),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        fetched.insert(
+            "normal@example.com".to_string(),
+            AccountProfile {
+                email: "normal@example.com".to_string(),
+                access_token: Some("refreshed-access".to_string()),
+                refresh_token: Some("normal-refresh".to_string()),
+                updated_at: Some(100.0),
+                last_known_quota: Some(QuotaSnapshot {
+                    checked_at: Some(150.0),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        fetched.insert(
+            "removed@example.com".to_string(),
+            AccountProfile {
+                email: "removed@example.com".to_string(),
+                access_token: Some("stale".to_string()),
+                ..Default::default()
+            },
+        );
+
+        storage.merge_quota_updates(&fetched).unwrap();
+
+        let after = storage.load_accounts().unwrap();
+        let sim = &after.accounts["simdatone@example.com"];
+        assert_eq!(sim.access_token.as_deref(), Some("new-access"));
+        assert_eq!(sim.refresh_token.as_deref(), Some("new-refresh"));
+        assert_eq!(sim.updated_at, Some(200.0));
+        assert_eq!(
+            sim.last_known_quota.as_ref().and_then(|q| q.checked_at),
+            Some(150.0)
+        );
+
+        let norm = &after.accounts["normal@example.com"];
+        assert_eq!(norm.access_token.as_deref(), Some("refreshed-access"));
+        assert_eq!(
+            norm.last_known_quota.as_ref().and_then(|q| q.checked_at),
+            Some(150.0)
+        );
+
+        assert!(!after.accounts.contains_key("removed@example.com"));
+    }
 }

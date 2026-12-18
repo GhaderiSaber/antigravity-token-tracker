@@ -6,7 +6,7 @@ use crate::auth::{
 };
 use crate::storage::{
     AccountProfile, ModelQuota, QuotaBucket, QuotaGroup, QuotaSnapshot, load_accounts,
-    save_accounts, upsert_account,
+    merge_quota_updates, upsert_account,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -837,7 +837,7 @@ pub async fn fetch_all_accounts_quota(
         fetch_accounts_quota_with_history(&mut registry.accounts, policy, &ctx, None).await;
 
     if updated {
-        let _ = save_accounts(&registry);
+        let _ = merge_quota_updates(&registry.accounts);
     }
     results
 }

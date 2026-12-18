@@ -1,5 +1,6 @@
 use crate::storage::models::{AccountProfile, AccountsRegistry};
 use fs2::FileExt;
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -256,6 +257,63 @@ impl StorageManager {
         Ok(account)
     }
 
+    /// Merges fetched quota snapshots and refreshed tokens into the latest on-disk registry
+    /// under an exclusive file lock, preserving newer credentials written concurrently (e.g. via
+    /// `agy-token login`) and avoiding re-inserting accounts removed from disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::Io`] or [`StorageError::Json`] if loading or saving fails.
+    pub fn merge_quota_updates(
+        &self,
+        updated_accounts: &HashMap<String, AccountProfile>,
+    ) -> Result<()> {
+        let _guard = self.acquire_lock(LockMode::Exclusive)?;
+        let mut latest = self.load_accounts_unlocked()?;
+
+        for (email, fetched) in updated_accounts {
+            let Some(disk) = latest.accounts.get_mut(email) else {
+                continue;
+            };
+
+            let disk_has_newer_creds = match (disk.updated_at, fetched.updated_at) {
+                (Some(d), Some(f)) => d > f,
+                (Some(_), None) => true,
+                _ => false,
+            };
+
+            if !disk_has_newer_creds {
+                if fetched.access_token.is_some() {
+                    disk.access_token.clone_from(&fetched.access_token);
+                }
+                if fetched.refresh_token.is_some() {
+                    disk.refresh_token.clone_from(&fetched.refresh_token);
+                }
+                if fetched.token_expires_in.is_some() {
+                    disk.token_expires_in = fetched.token_expires_in;
+                }
+                if fetched.token_timestamp.is_some() {
+                    disk.token_timestamp = fetched.token_timestamp;
+                }
+                if fetched.name.is_some() {
+                    disk.name.clone_from(&fetched.name);
+                }
+                if fetched.picture.is_some() {
+                    disk.picture.clone_from(&fetched.picture);
+                }
+            }
+
+            if fetched.tier.is_some() {
+                disk.tier.clone_from(&fetched.tier);
+            }
+            if fetched.last_known_quota.is_some() {
+                disk.last_known_quota.clone_from(&fetched.last_known_quota);
+            }
+        }
+
+        self.save_accounts_unlocked(&latest)
+    }
+
     /// Removes an account by 1-based index, exact email, or name/email substring under an exclusive lock.
     ///
     /// # Errors
@@ -323,6 +381,15 @@ pub fn load_accounts() -> Result<AccountsRegistry> {
 
 pub fn save_accounts(registry: &AccountsRegistry) -> Result<()> {
     StorageManager::default().save_accounts(registry)
+}
+
+/// Atomically merges fetched quota snapshots and refreshed tokens into the default registry.
+///
+/// # Errors
+///
+/// Returns [`StorageError`] if reading or writing `accounts.json` fails.
+pub fn merge_quota_updates(updated_accounts: &HashMap<String, AccountProfile>) -> Result<()> {
+    StorageManager::default().merge_quota_updates(updated_accounts)
 }
 
 pub fn upsert_account(account: &AccountProfile) -> Result<AccountProfile> {
