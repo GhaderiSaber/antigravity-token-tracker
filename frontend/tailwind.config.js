@@ -9,11 +9,16 @@ export default {
     extend: {
       colors: {
         brand: {
-          blue: '#3b82f6',
+          blue: '#38bdf8',
           purple: '#8b5cf6',
-          green: '#10b981',
+          green: '#34d399',
           yellow: '#f59e0b',
-          red: '#ef4444'
+          red: '#fb7185'
+        },
+        obsidian: {
+          canvas: '#07090f',
+          surface: '#0d121d',
+          elevated: '#111827'
         }
       },
       fontFamily: {

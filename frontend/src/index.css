@@ -3,8 +3,46 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-800 dark:bg-[#0b0f19] dark:text-slate-100 transition-colors duration-200;
+    @apply bg-slate-50 text-slate-900 dark:bg-[#07090f] dark:text-slate-100 transition-colors duration-200;
+  }
+}
+
+@layer components {
+  .obsidian-aura {
+    background-image: radial-gradient(
+      ellipse 80% 35% at 50% -8%,
+      rgba(56, 189, 248, 0.08),
+      transparent 70%
+    );
+  }
+
+  .dark .obsidian-aura {
+    background-image:
+      radial-gradient(ellipse 75% 32% at 25% -6%, rgba(56, 189, 248, 0.12), transparent 65%),
+      radial-gradient(ellipse 65% 28% at 80% -6%, rgba(16, 185, 129, 0.08), transparent 65%);
+  }
+
+  .obsidian-card {
+    @apply rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white/95 dark:bg-[#0d121d]/90 shadow-sm dark:shadow-[0_0_0_1px_rgba(255,255,255,0.02),0_12px_32px_-12px_rgba(0,0,0,0.6)] transition-colors;
+  }
+
+  .obsidian-subcard {
+    @apply rounded-xl border border-slate-200/80 dark:border-white/[0.07] bg-slate-50/80 dark:bg-white/[0.025];
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -14,11 +52,11 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  @apply bg-slate-100 dark:bg-slate-900;
+  @apply bg-slate-100 dark:bg-[#07090f];
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-slate-300 dark:bg-slate-700 rounded;
+  @apply bg-slate-300 dark:bg-slate-700/80 rounded-full;
 }
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-blue-500;
+  @apply bg-sky-500;
 }
