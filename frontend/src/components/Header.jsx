@@ -82,7 +82,7 @@ export default function Header({
         </div>
 
         {/* Compact Header Pill Dock */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div data-header-pill-dock className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => onToggleDrawer('shield')}

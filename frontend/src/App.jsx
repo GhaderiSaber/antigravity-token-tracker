@@ -71,15 +71,14 @@ export default function App() {
       try {
         const url = force ? '/api/quota?force=true' : '/api/quota';
         const resp = await fetch(url);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const res = await resp.json();
         setData(res);
         setLastSyncedTime(Date.now());
         loadHistory();
       } catch (e) {
         console.error('Failed to load quota data:', e);
-        if (force) {
-          addToast('error', 'Refresh failed', e.message);
-        }
+        addToast('error', force ? 'Refresh failed' : 'Failed to load quota data', e.message);
       } finally {
         setLoading(false);
         if (force) setIsRefreshing(false);
@@ -176,11 +175,11 @@ export default function App() {
             { method: 'POST' }
           );
           const res = await resp.json();
-          if (res.success) {
+          if (resp.ok && res.success) {
             addToast('success', 'Account switched', res.message || `Switched to ${email}`);
             loadData(true);
           } else {
-            addToast('error', 'Switch failed', res.message || res.error || 'Unknown error');
+            addToast('error', 'Switch failed', res.message || res.error || `HTTP ${resp.status}`);
           }
         } catch (e) {
           addToast('error', 'Switch error', e.message);
@@ -198,7 +197,7 @@ export default function App() {
         try {
           const resp = await fetch('/api/switch-best', { method: 'POST' });
           const res = await resp.json();
-          if (res.success) {
+          if (resp.ok && res.success) {
             addToast(
               'success',
               `Switched to ${res.target || 'best account'}`,
@@ -206,7 +205,11 @@ export default function App() {
             );
             loadData(true);
           } else {
-            addToast('error', 'Auto-switch failed', res.error || res.message || 'No eligible target');
+            addToast(
+              'error',
+              'Auto-switch failed',
+              res.error || res.message || `HTTP ${resp.status}`
+            );
           }
         } catch (e) {
           addToast('error', 'Auto-switch error', e.message);
@@ -227,11 +230,13 @@ export default function App() {
             method: 'POST'
           });
           const res = await resp.json();
-          if (res.success) {
+          if (resp.ok && res.success) {
             addToast('success', 'Surfaces aligned', res.message || `${name} aligned.`);
             loadData(true);
+          } else if (!resp.ok || res.error) {
+            addToast('error', 'Alignment failed', res.error || res.message || `HTTP ${resp.status}`);
           } else {
-            addToast('info', 'Alignment notice', res.message || res.error || 'No changes needed.');
+            addToast('info', 'Alignment notice', res.message || 'No changes needed.');
           }
         } catch (e) {
           addToast('error', 'Alignment error', e.message);
@@ -274,6 +279,7 @@ export default function App() {
   async function handleToggleBalancer() {
     try {
       const currentResp = await fetch('/api/balancer');
+      if (!currentResp.ok) throw new Error(`HTTP ${currentResp.status}`);
       const currentData = await currentResp.json();
       const newState = !Boolean(currentData.config?.enabled);
       const resp = await fetch('/api/balancer', {
@@ -308,11 +314,15 @@ export default function App() {
     try {
       const resp = await fetch('/api/balancer/rotate', { method: 'POST' });
       const res = await resp.json();
-      addToast(
-        res.triggered ? 'success' : 'info',
-        res.triggered ? 'Pool rotated' : 'Rotation check',
-        res.message || 'Balancer evaluation completed.'
-      );
+      if (!resp.ok || res.error) {
+        addToast('error', 'Rotation failed', res.error || res.message || `HTTP ${resp.status}`);
+      } else {
+        addToast(
+          res.triggered ? 'success' : 'info',
+          res.triggered ? 'Pool rotated' : 'Rotation check',
+          res.message || 'Balancer evaluation completed.'
+        );
+      }
       loadData(false);
     } catch (e) {
       addToast('error', 'Rotation error', e.message);

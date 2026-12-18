@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X, ShieldCheck, ShieldAlert, RefreshCw, ExternalLink } from 'lucide-react';
 import BalancerCard from './BalancerCard';
 import TrendChart from './TrendChart';
@@ -17,15 +17,28 @@ export default function HeaderDrawer({
   onUpdateStrategy,
   onRotate
 }) {
+  const drawerRef = useRef(null);
+
   useEffect(() => {
     if (!activeDrawer) return;
     function handleKeyDown(e) {
       if (e.key === 'Escape') {
+        if (document.querySelector('dialog[open]')) return;
         onClose();
       }
     }
+    function handlePointerDown(e) {
+      if (document.querySelector('dialog[open]')) return;
+      if (drawerRef.current?.contains(e.target)) return;
+      if (e.target instanceof Element && e.target.closest('[data-header-pill-dock]')) return;
+      onClose();
+    }
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerdown', handlePointerDown);
+    };
   }, [activeDrawer, onClose]);
 
   if (!activeDrawer) return null;
@@ -37,9 +50,10 @@ export default function HeaderDrawer({
 
   return (
     <div
+      ref={drawerRef}
       role="region"
       aria-label="Command panel drawer"
-      className="obsidian-card p-4 sm:p-5 mb-5 relative animate-fadeIn"
+      className="obsidian-card p-4 sm:p-5 mb-5 relative"
     >
       <button
         type="button"
@@ -144,25 +158,31 @@ export default function HeaderDrawer({
 
       {activeDrawer === 'balancer' && (
         <div className="pr-8">
-          <BalancerCard
-            balancer={data?.balancer}
-            onToggleBalancer={onToggleBalancer}
-            onUpdateStrategy={onUpdateStrategy}
-            onRotate={onRotate}
-            embedded
-          />
+          {data?.balancer ? (
+            <BalancerCard
+              balancer={data.balancer}
+              onToggleBalancer={onToggleBalancer}
+              onUpdateStrategy={onUpdateStrategy}
+              onRotate={onRotate}
+              embedded
+            />
+          ) : (
+            <div className="py-4 text-center text-xs font-mono text-slate-500 dark:text-slate-400">
+              Loading balancer configuration...
+            </div>
+          )}
         </div>
       )}
 
       {activeDrawer === 'trend' && (
-        <div className="pr-6">
+        <div className="pr-8">
           <TrendChart snapshots={history} embedded />
         </div>
       )}
 
       {activeDrawer === 'resets' && (
-        <div className="pr-6">
-          <RefillTimeline accounts={data?.accounts} now={now} embedded />
+        <div className="pr-8">
+          <RefillTimeline accounts={data?.accounts || {}} now={now} embedded />
         </div>
       )}
     </div>
