@@ -5,6 +5,7 @@ pub mod icon;
 pub mod lock;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod popover;
 
 pub use applet::{AntigravityTray, TrayCommand, TrayState, switchable_accounts};
 pub use icon::{
@@ -14,6 +15,11 @@ pub use icon::{
 pub use lock::{TrayError, TrayLock, TrayLockError, default_lock_path};
 #[cfg(target_os = "macos")]
 pub use macos::run_macos_tray_with_daemon;
+pub use popover::{
+    POPOVER_BG_RGBA, POPOVER_GAP, POPOVER_HEIGHT, POPOVER_URL, POPOVER_WIDTH, PopoverIpcCommand,
+    PopoverRect, SCREEN_MARGIN, compute_popover_position, is_allowed_popover_url,
+    parse_popover_ipc_message,
+};
 
 use crate::balancer::BalancerStrategy;
 use crate::quota::AccountQuotaResult;
