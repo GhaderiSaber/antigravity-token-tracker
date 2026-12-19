@@ -12,6 +12,13 @@ import {
 } from 'lucide-react';
 import { useLiveTicker, parseResetTimestamp, formatCountdown } from '../hooks/useLiveTicker';
 import BrandLogo from './BrandLogo';
+import {
+  getGeminiGroup,
+  getWeeklyPct,
+  getFiveHourPct,
+  buildSortedTrayAccounts,
+  formatAccountSubline
+} from './trayAccountUtils';
 
 const SEGMENT_COLORS = [
   '#34d399', // emerald-400
@@ -30,27 +37,6 @@ function sendIpc(cmd) {
     return true;
   }
   return false;
-}
-
-function getGeminiGroup(account) {
-  if (!account || !Array.isArray(account.groups)) return null;
-  const visible = account.groups.filter((g) => {
-    const name = (g?.displayName || '').toLowerCase();
-    return !name.includes('claude') && !name.includes('gpt');
-  });
-  return visible.find((g) => (g?.displayName || '').toLowerCase().includes('gemini')) || visible[0] || null;
-}
-
-function getWeeklyPct(account) {
-  const g = getGeminiGroup(account);
-  const raw = g?.weekly?.remainingPercent;
-  return Number.isFinite(raw) ? Math.min(100, Math.max(0, raw)) : null;
-}
-
-function getFiveHourPct(account) {
-  const g = getGeminiGroup(account);
-  const raw = g?.fiveHour?.remainingPercent;
-  return Number.isFinite(raw) ? Math.min(100, Math.max(0, raw)) : null;
 }
 
 function getBarColor(pct) {
@@ -346,36 +332,7 @@ export default function TrayPopover() {
   const poolConsumed = Number.isFinite(pool?.consumed_pct) ? pool.consumed_pct : 0;
   const poolTotal = Number.isFinite(pool?.total_capacity_pct) ? pool.total_capacity_pct : 0;
 
-  const sortedAccounts = useMemo(() => {
-    return Object.values(accountsMap)
-      .filter((acc) => acc && acc.email)
-      .map((acc) => {
-        const weeklyPct = getWeeklyPct(acc);
-        const fiveHourPct = getFiveHourPct(acc);
-        const g = getGeminiGroup(acc);
-        const isDesktop = Boolean(acc.is_current_desktop_session);
-        const isIde = Boolean(acc.is_current_ide_session);
-        const isActive = isDesktop || isIde;
-        return {
-          acc,
-          email: acc.email,
-          weeklyPct,
-          fiveHourPct,
-          resetTime: g?.weekly?.resetTime || null,
-          fiveHourResetTime: g?.fiveHour?.resetTime || null,
-          isDesktop,
-          isIde,
-          isActive
-        };
-      })
-      .sort((a, b) => {
-        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
-        const ap = a.weeklyPct ?? -1;
-        const bp = b.weeklyPct ?? -1;
-        if (ap !== bp) return bp - ap;
-        return a.email.localeCompare(b.email);
-      });
-  }, [accountsMap]);
+  const sortedAccounts = useMemo(() => buildSortedTrayAccounts(accountsMap), [accountsMap]);
 
   const poolSegments = useMemo(() => {
     return sortedAccounts
@@ -621,13 +578,13 @@ export default function TrayPopover() {
               ) : (
                 <div className="space-y-1.5">
                   {sortedAccounts.map((item) => {
-                    const reset = item.resetTime
-                      ? parseResetTimestamp(item.resetTime, now)
-                      : null;
-                    const fiveReset = item.fiveHourResetTime
-                      ? parseResetTimestamp(item.fiveHourResetTime, now)
-                      : null;
                     const isBusy = switchingEmail === item.email;
+                    const subline = formatAccountSubline(
+                      item,
+                      now,
+                      parseResetTimestamp,
+                      formatCountdown
+                    );
                     return (
                       <div
                         key={item.email}
@@ -645,49 +602,44 @@ export default function TrayPopover() {
                             >
                               {shortEmail(item.email)}
                             </span>
-                            <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
-                              {item.fiveHourPct !== null && (
-                                <span
-                                  className={`text-[9px] font-semibold px-1 py-px rounded border border-white/[0.08] bg-white/[0.03] ${getPctTextColor(item.fiveHourPct)}`}
-                                  title={
-                                    fiveReset && fiveReset.diffSecs > 0
-                                      ? `5h rolling limit resets in ${formatCountdown(fiveReset.diffSecs)}`
-                                      : '5h rolling limit'
-                                  }
-                                >
-                                  5h {item.fiveHourPct.toFixed(0)}%
+                          </div>
+
+                          <div className="mt-1 grid grid-cols-2 gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center justify-between gap-1 text-[9px] font-mono tabular-nums">
+                                <span className="text-slate-500">W</span>
+                                <span className={`font-bold ${getPctTextColor(item.weeklyPct)}`}>
+                                  {item.weeklyPct !== null ? `${item.weeklyPct.toFixed(0)}%` : 'N/A'}
                                 </span>
-                              )}
-                              <span
-                                className={`text-[10px] font-bold ${getPctTextColor(item.weeklyPct)}`}
-                              >
-                                {item.weeklyPct !== null ? `${item.weeklyPct.toFixed(0)}%` : 'N/A'}
-                              </span>
+                              </div>
+                              <div className="mt-0.5 w-full h-1 rounded-full bg-white/[0.07] overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${getBarColor(item.weeklyPct)}`}
+                                  style={{ width: `${item.weeklyPct ?? 0}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="min-w-0">
+                              <div className="flex items-center justify-between gap-1 text-[9px] font-mono tabular-nums">
+                                <span className="text-slate-500">5h</span>
+                                <span className={`font-bold ${getPctTextColor(item.fiveHourPct)}`}>
+                                  {item.fiveHourPct !== null
+                                    ? `${item.fiveHourPct.toFixed(0)}%`
+                                    : 'N/A'}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 w-full h-1 rounded-full bg-white/[0.07] overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${getBarColor(item.fiveHourPct)}`}
+                                  style={{ width: `${item.fiveHourPct ?? 0}%` }}
+                                />
+                              </div>
                             </div>
                           </div>
 
-                          <div className="mt-1 w-full h-1 rounded-full bg-white/[0.07] overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${getBarColor(item.weeklyPct)}`}
-                              style={{ width: `${item.weeklyPct ?? 0}%` }}
-                            />
-                          </div>
-
-                          <div className="mt-0.5 text-[9px] font-mono text-slate-500 truncate tabular-nums">
-                            {item.isDesktop && item.isIde
-                              ? 'Active (App + IDE)'
-                              : item.isDesktop
-                              ? 'Active (App)'
-                              : item.isIde
-                              ? 'Active (IDE)'
-                              : reset && reset.diffSecs > 0
-                              ? `Refill ${formatCountdown(reset.diffSecs)}`
-                              : item.acc.is_cached
-                              ? 'Cached'
-                              : 'Ready'}
-                            {item.fiveHourPct !== null && fiveReset && fiveReset.diffSecs > 0
-                              ? ` · 5h ${formatCountdown(fiveReset.diffSecs)}`
-                              : ''}
+                          <div className="mt-1 text-[9px] font-mono text-slate-500 truncate tabular-nums">
+                            {subline}
                           </div>
                         </div>
 
