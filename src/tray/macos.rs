@@ -4,30 +4,145 @@ use crate::daemon::DaemonRunOptions;
 use crate::quota::QuotaRefreshPolicy;
 use crate::storage::StorageManager;
 use crate::storage::models::AccountProfile;
-use crate::tray::applet::{TrayCommand, TrayState, format_pool_summary_label, switchable_accounts};
+use crate::tray::applet::{TrayCommand, TrayState};
 use crate::tray::icon::{
     QuotaIndicator, default_icon_cache_dir, ensure_cached_icon_png, render_tray_icon,
 };
 use crate::tray::lock::{TrayError, TrayLock, TrayLockError};
+use crate::tray::popover::{
+    POPOVER_BG_RGBA, POPOVER_HEIGHT, POPOVER_URL, POPOVER_WIDTH, PopoverIpcCommand, PopoverRect,
+    compute_popover_position, is_allowed_popover_url, parse_popover_ipc_message,
+};
 use crate::tray::{
     build_tray_state_from_quotas_and_geo, build_tray_state_from_snapshot,
     toggle_balancer_and_broadcast, toggle_shield_and_broadcast,
 };
-use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tao::event::{Event, StartCause};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use std::time::{Duration, Instant};
+use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::event::{Event, StartCause, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopWindowTarget};
+use tao::monitor::MonitorHandle;
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tao::platform::run_return::EventLoopExtRunReturn;
+use tao::window::{Window, WindowBuilder};
 use tokio::sync::mpsc::UnboundedSender;
-use tray_icon::{Icon as TrayIconImage, TrayIcon, TrayIconBuilder};
+use tray_icon::{
+    Icon as TrayIconImage, MouseButton, MouseButtonState, Rect as TrayRect, TrayIcon,
+    TrayIconBuilder, TrayIconEvent,
+};
+use wry::{WebView, WebViewBuilder};
+
+const POPOVER_BLUR_DEBOUNCE: Duration = Duration::from_millis(150);
 
 #[derive(Debug)]
 enum MacTrayEvent {
     UpdateState(Box<TrayState>),
+    TogglePopover(TrayRect),
+    HidePopover,
     Shutdown,
+}
+
+fn should_debounce_popover_toggle(
+    last_hidden_at: Option<Instant>,
+    now: Instant,
+    debounce: Duration,
+) -> bool {
+    last_hidden_at.is_some_and(|hidden| now.saturating_duration_since(hidden) < debounce)
+}
+
+fn rect_to_logical(rect: TrayRect, scale_factor: f64) -> PopoverRect {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    PopoverRect {
+        x: rect.position.x / scale,
+        y: rect.position.y / scale,
+        width: f64::from(rect.size.width) / scale,
+        height: f64::from(rect.size.height) / scale,
+    }
+}
+
+fn find_monitor_for_point<T>(
+    event_loop: &EventLoopWindowTarget<T>,
+    phys_x: f64,
+    phys_y: f64,
+) -> Option<MonitorHandle> {
+    for monitor in event_loop.available_monitors() {
+        let pos = monitor.position();
+        let size = monitor.size();
+        let left = f64::from(pos.x);
+        let top = f64::from(pos.y);
+        let right = left + f64::from(size.width);
+        let bottom = top + f64::from(size.height);
+        if phys_x >= left && phys_x <= right && phys_y >= top && phys_y <= bottom {
+            return Some(monitor);
+        }
+    }
+    event_loop.primary_monitor()
+}
+
+fn open_external_url_if_http(url: String) {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        std::thread::spawn(move || {
+            if let Err(err) = open::that(&url) {
+                eprintln!("[Tray] Failed to open external URL: {err}");
+            }
+        });
+    }
+}
+
+fn build_popover_window_and_webview<T>(
+    event_loop: &EventLoopWindowTarget<T>,
+    cmd_tx: UnboundedSender<TrayCommand>,
+    proxy: tao::event_loop::EventLoopProxy<MacTrayEvent>,
+) -> Result<(Window, WebView), TrayError> {
+    let window = WindowBuilder::new()
+        .with_title("Antigravity Telemetry")
+        .with_inner_size(LogicalSize::new(POPOVER_WIDTH, POPOVER_HEIGHT))
+        .with_decorations(false)
+        .with_always_on_top(true)
+        .with_resizable(false)
+        .with_visible(false)
+        .build(event_loop)
+        .map_err(|err| TrayError::Tray(format!("failed to create popover window: {err}")))?;
+
+    let webview = WebViewBuilder::new()
+        .with_url(POPOVER_URL)
+        .with_background_color(POPOVER_BG_RGBA)
+        .with_ipc_handler(move |req| match parse_popover_ipc_message(req.body()) {
+            Some(PopoverIpcCommand::OpenDashboard) => {
+                let _ = cmd_tx.send(TrayCommand::OpenDashboard);
+                let _ = proxy.send_event(MacTrayEvent::HidePopover);
+            }
+            Some(PopoverIpcCommand::HidePopover) => {
+                let _ = proxy.send_event(MacTrayEvent::HidePopover);
+            }
+            Some(PopoverIpcCommand::Quit) => {
+                let _ = cmd_tx.send(TrayCommand::Quit);
+            }
+            None => {}
+        })
+        .with_navigation_handler(|url| {
+            if is_allowed_popover_url(&url) {
+                true
+            } else {
+                open_external_url_if_http(url);
+                false
+            }
+        })
+        .with_new_window_req_handler(|url| {
+            open_external_url_if_http(url);
+            false
+        })
+        .build(&window)
+        .map_err(|err| TrayError::Tray(format!("failed to create popover WebView: {err}")))?;
+
+    Ok((window, webview))
 }
 
 /// Converts ARGB32 pixel bytes (`[A, R, G, B, ...]`) into RGBA32 (`[R, G, B, A, ...]`).
@@ -53,167 +168,27 @@ fn build_tray_icon_image(state: &TrayState) -> Result<TrayIconImage, TrayError> 
         .map_err(|err| TrayError::Tray(format!("failed to create macOS tray icon: {err}")))
 }
 
-fn build_macos_menu(state: &TrayState) -> Result<(Menu, HashMap<MenuId, TrayCommand>), TrayError> {
+fn build_macos_menu() -> Result<(Menu, HashMap<MenuId, TrayCommand>), TrayError> {
     let menu = Menu::new();
     let mut actions = HashMap::new();
 
-    let add_item = |target_menu: &Menu,
-                    actions: &mut HashMap<MenuId, TrayCommand>,
-                    label: String,
-                    enabled: bool,
-                    cmd: Option<TrayCommand>|
-     -> Result<(), TrayError> {
-        let item = MenuItem::new(label, enabled, None);
-        if let Some(c) = cmd {
-            actions.insert(item.id().clone(), c);
-        }
-        target_menu
-            .append(&item)
-            .map_err(|e| TrayError::Tray(format!("menu append failed: {e}")))
-    };
+    let open_item = MenuItem::new("Open Web Dashboard", true, None);
+    actions.insert(open_item.id().clone(), TrayCommand::OpenDashboard);
+    menu.append(&open_item)
+        .map_err(|e| TrayError::Tray(format!("menu append failed: {e}")))?;
 
-    // 1. Open Web Dashboard
-    add_item(
-        &menu,
-        &mut actions,
-        "🌐 Open Web Dashboard".into(),
-        true,
-        Some(TrayCommand::OpenDashboard),
-    )?;
-    menu.append(&PredefinedMenuItem::separator())
-        .map_err(|e| TrayError::Tray(format!("menu separator failed: {e}")))?;
-
-    // 2. Active Session summary
-    let summary_label = if state.active_summary.is_empty() {
-        "● No active session detected".to_string()
-    } else {
-        format!("● {}", state.active_summary)
-    };
-    add_item(
-        &menu,
-        &mut actions,
-        summary_label,
-        true,
-        Some(TrayCommand::OpenDashboard),
-    )?;
-    add_item(
-        &menu,
-        &mut actions,
-        format_pool_summary_label(&state.pool_summary),
-        false,
-        None,
-    )?;
-
-    // 3. Switch Account Submenu
-    let switch_sub = Submenu::new("🔄 Switch Account", true);
-    let candidates = switchable_accounts(&state.accounts, state.active_email.as_deref());
-    if candidates.is_empty() {
-        let empty_item = MenuItem::new("No other accounts registered", false, None);
-        switch_sub
-            .append(&empty_item)
-            .map_err(|e| TrayError::Tray(format!("submenu append failed: {e}")))?;
-    } else {
-        for acc in candidates {
-            let email = acc.email.clone();
-            let label = match state.account_quotas.get(&email.trim().to_lowercase()) {
-                Some(pct) => format!("⚡ Switch to {email} ({pct:.1}%)"),
-                None => format!("⚡ Switch to {email}"),
-            };
-            let item = MenuItem::new(label, true, None);
-            actions.insert(item.id().clone(), TrayCommand::SwitchAccount(email));
-            switch_sub
-                .append(&item)
-                .map_err(|e| TrayError::Tray(format!("submenu append failed: {e}")))?;
-        }
-    }
-    menu.append(&switch_sub)
-        .map_err(|e| TrayError::Tray(format!("menu append submenu failed: {e}")))?;
+    let refresh_item = MenuItem::new("Refresh Quotas", true, None);
+    actions.insert(refresh_item.id().clone(), TrayCommand::RefreshQuotas);
+    menu.append(&refresh_item)
+        .map_err(|e| TrayError::Tray(format!("menu append failed: {e}")))?;
 
     menu.append(&PredefinedMenuItem::separator())
         .map_err(|e| TrayError::Tray(format!("menu separator failed: {e}")))?;
 
-    // 4. IP Geolocation & Killswitch Shield
-    let shield_icon = if state.is_shield_enabled {
-        "🛡️"
-    } else {
-        "⚪"
-    };
-    let shield_state = if state.is_shield_enabled { "ON" } else { "OFF" };
-    let shield_label = if state.is_restricted {
-        format!("⚠️ RESTRICTED: {} (VPN Required!)", state.geo_summary)
-    } else if !state.geo_summary.is_empty() {
-        format!(
-            "{shield_icon} IP: {} [Shield: {shield_state}]",
-            state.geo_summary
-        )
-    } else {
-        format!("{shield_icon} IP Killswitch Shield: [{shield_state}]")
-    };
-    add_item(
-        &menu,
-        &mut actions,
-        shield_label,
-        true,
-        Some(TrayCommand::ToggleShield),
-    )?;
-
-    // 5. Failover Candidate / Auto-Balancer
-    if let Some((ref cand_email, cand_pct)) = state.backup_candidate {
-        let cand = cand_email.clone();
-        add_item(
-            &menu,
-            &mut actions,
-            format!("⚡ Failover: Auto-Switch ({cand} {cand_pct:.1}%)"),
-            true,
-            Some(TrayCommand::SwitchAccount(cand)),
-        )?;
-    } else {
-        add_item(
-            &menu,
-            &mut actions,
-            "🛡️ Failover: Standby None available".into(),
-            false,
-            None,
-        )?;
-    }
-
-    let bal_icon = if state.is_balancer_enabled {
-        "🔄"
-    } else {
-        "⚪"
-    };
-    let bal_state = if state.is_balancer_enabled {
-        "ON"
-    } else {
-        "OFF"
-    };
-    let bal_strat = &state.balancer_strategy;
-    add_item(
-        &menu,
-        &mut actions,
-        format!("{bal_icon} Auto-Balancer: [{bal_state} - {bal_strat}]"),
-        true,
-        Some(TrayCommand::ToggleBalancer),
-    )?;
-
-    menu.append(&PredefinedMenuItem::separator())
-        .map_err(|e| TrayError::Tray(format!("menu separator failed: {e}")))?;
-
-    // 6. Refresh Quotas & Quit
-    add_item(
-        &menu,
-        &mut actions,
-        "↻ Refresh Quotas".into(),
-        true,
-        Some(TrayCommand::RefreshQuotas),
-    )?;
-    add_item(
-        &menu,
-        &mut actions,
-        "❌ Quit Applet".into(),
-        true,
-        Some(TrayCommand::Quit),
-    )?;
+    let quit_item = MenuItem::new("Quit", true, None);
+    actions.insert(quit_item.id().clone(), TrayCommand::Quit);
+    menu.append(&quit_item)
+        .map_err(|e| TrayError::Tray(format!("menu append failed: {e}")))?;
 
     Ok((menu, actions))
 }
@@ -438,6 +413,21 @@ pub fn run_macos_tray_with_daemon(
         }));
     }
 
+    {
+        let tray_proxy = proxy.clone();
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                rect,
+                ..
+            } = event
+            {
+                let _ = tray_proxy.send_event(MacTrayEvent::TogglePopover(rect));
+            }
+        }));
+    }
+
     let shared_state = Arc::new(Mutex::new(initial_state.clone()));
     let worker_state = Arc::clone(&shared_state);
     let worker_proxy = proxy.clone();
@@ -537,21 +527,26 @@ pub fn run_macos_tray_with_daemon(
     });
 
     let mut tray_icon: Option<TrayIcon> = None;
+    let mut popover: Option<(Window, WebView)> = None;
+    let mut popover_visible = false;
+    let mut last_hidden_at: Option<Instant> = None;
     let mut pending_state = Some(initial_state);
 
-    event_loop.run_return(|event, _, control_flow| {
+    event_loop.run_return(|event, event_loop_target, control_flow| {
         *control_flow = ControlFlow::Wait;
 
         match event {
             Event::NewEvents(StartCause::Init) => {
                 if let Some(st) = pending_state.take() {
-                    match (build_tray_icon_image(&st), build_macos_menu(&st)) {
+                    match (build_tray_icon_image(&st), build_macos_menu()) {
                         (Ok(img), Ok((menu, actions))) => {
                             *menu_actions
                                 .lock()
                                 .expect("macOS menu actions lock poisoned") = actions;
                             match TrayIconBuilder::new()
                                 .with_menu(Box::new(menu))
+                                .with_menu_on_left_click(false)
+                                .with_title(st.indicator.menu_bar_title())
                                 .with_tooltip(&st.active_summary)
                                 .with_icon(img)
                                 .build()
@@ -577,16 +572,118 @@ pub fn run_macos_tray_with_daemon(
                     if let Ok(img) = build_tray_icon_image(&st) {
                         let _ = ti.set_icon(Some(img));
                     }
+                    ti.set_title(Some(st.indicator.menu_bar_title()));
                     let _ = ti.set_tooltip(Some(&st.active_summary));
-                    if let Ok((menu, actions)) = build_macos_menu(&st) {
-                        *menu_actions
-                            .lock()
-                            .expect("macOS menu actions lock poisoned") = actions;
-                        ti.set_menu(Some(Box::new(menu)));
+                }
+            }
+            Event::UserEvent(MacTrayEvent::TogglePopover(rect)) => {
+                if popover_visible {
+                    if let Some((win, _)) = popover.as_ref() {
+                        win.set_visible(false);
                     }
+                    popover_visible = false;
+                    last_hidden_at = Some(Instant::now());
+                    return;
+                }
+
+                if should_debounce_popover_toggle(
+                    last_hidden_at,
+                    Instant::now(),
+                    POPOVER_BLUR_DEBOUNCE,
+                ) {
+                    return;
+                }
+
+                if popover.is_none() {
+                    match build_popover_window_and_webview(
+                        event_loop_target,
+                        cmd_tx.clone(),
+                        proxy.clone(),
+                    ) {
+                        Ok(created) => popover = Some(created),
+                        Err(err) => {
+                            eprintln!("[Tray] Popover init failed ({err}); opening dashboard.");
+                            let _ = cmd_tx.send(TrayCommand::OpenDashboard);
+                            return;
+                        }
+                    }
+                }
+
+                if let Some((win, _)) = popover.as_ref() {
+                    let monitor = find_monitor_for_point(
+                        event_loop_target,
+                        rect.position.x,
+                        rect.position.y,
+                    );
+                    let scale = monitor
+                        .as_ref()
+                        .map_or_else(|| win.scale_factor(), MonitorHandle::scale_factor);
+                    let screen = monitor.map_or(
+                        PopoverRect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 1440.0,
+                            height: 900.0,
+                        },
+                        |m| {
+                            let pos = m.position();
+                            let size = m.size();
+                            PopoverRect {
+                                x: f64::from(pos.x) / scale,
+                                y: f64::from(pos.y) / scale,
+                                width: f64::from(size.width) / scale,
+                                height: f64::from(size.height) / scale,
+                            }
+                        },
+                    );
+                    let anchor = rect_to_logical(rect, scale);
+                    let (x, y) =
+                        compute_popover_position(anchor, (POPOVER_WIDTH, POPOVER_HEIGHT), screen);
+                    win.set_outer_position(LogicalPosition::new(x, y));
+                    win.set_visible(true);
+                    win.set_focus();
+                    popover_visible = true;
+                }
+            }
+            Event::UserEvent(MacTrayEvent::HidePopover) => {
+                if popover_visible {
+                    if let Some((win, _)) = popover.as_ref() {
+                        win.set_visible(false);
+                    }
+                    popover_visible = false;
+                    last_hidden_at = Some(Instant::now());
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(false),
+                ..
+            } => {
+                if popover_visible
+                    && popover.as_ref().is_some_and(|(win, _)| win.id() == window_id)
+                {
+                    if let Some((win, _)) = popover.as_ref() {
+                        win.set_visible(false);
+                    }
+                    popover_visible = false;
+                    last_hidden_at = Some(Instant::now());
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if popover.as_ref().is_some_and(|(win, _)| win.id() == window_id) {
+                    if let Some((win, _)) = popover.as_ref() {
+                        win.set_visible(false);
+                    }
+                    popover_visible = false;
+                    last_hidden_at = Some(Instant::now());
                 }
             }
             Event::UserEvent(MacTrayEvent::Shutdown) => {
+                popover.take();
                 tray_icon.take();
                 *control_flow = ControlFlow::Exit;
             }
@@ -606,5 +703,38 @@ mod tests {
     fn test_argb_to_rgba_conversion() {
         let argb = vec![255u8, 10, 20, 30];
         assert_eq!(argb_to_rgba(&argb), vec![10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn test_rect_to_logical_scales_retina_coordinates() {
+        let rect = TrayRect {
+            position: tray_icon::dpi::PhysicalPosition::new(1600.0, 0.0),
+            size: tray_icon::dpi::PhysicalSize::new(80, 48),
+        };
+        let logical = rect_to_logical(rect, 2.0);
+        assert_eq!(logical.x, 800.0);
+        assert_eq!(logical.y, 0.0);
+        assert_eq!(logical.width, 40.0);
+        assert_eq!(logical.height, 24.0);
+    }
+
+    #[test]
+    fn test_should_debounce_popover_toggle() {
+        let t0 = Instant::now();
+        assert!(!should_debounce_popover_toggle(
+            None,
+            t0,
+            POPOVER_BLUR_DEBOUNCE
+        ));
+        assert!(should_debounce_popover_toggle(
+            Some(t0),
+            t0 + Duration::from_millis(80),
+            POPOVER_BLUR_DEBOUNCE
+        ));
+        assert!(!should_debounce_popover_toggle(
+            Some(t0),
+            t0 + Duration::from_millis(200),
+            POPOVER_BLUR_DEBOUNCE
+        ));
     }
 }
