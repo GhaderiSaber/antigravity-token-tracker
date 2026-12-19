@@ -283,8 +283,7 @@ pub fn resolve_desktop_session_email(
 /// desktop `language_server` process is running without a reachable RPC endpoint.
 pub async fn discover_antigravity_desktop_app() -> Option<DiscoveredSession> {
     let desktop_dir = default_desktop_config_dir();
-    let fallback_email =
-        read_desktop_last_login_username(&desktop_dir.join("app_storage.json"));
+    let fallback_email = read_desktop_last_login_username(&desktop_dir.join("app_storage.json"));
 
     let pid_ports = listening_ports_by_pid();
     let mut headless_pid: Option<i32> = None;

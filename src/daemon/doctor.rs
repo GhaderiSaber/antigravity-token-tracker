@@ -66,9 +66,7 @@ pub async fn run_doctor_suite() -> DoctorReport {
             DiagnosticItem {
                 component: keyring_component.into(),
                 status: DiagnosticStatus::Warn,
-                details: format!(
-                    "Keyring check failed ({err}); falling back to SQLite tokens"
-                ),
+                details: format!("Keyring check failed ({err}); falling back to SQLite tokens"),
             }
         }
     };

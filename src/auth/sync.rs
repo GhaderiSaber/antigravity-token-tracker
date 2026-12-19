@@ -7,6 +7,7 @@ use super::sqlite::{
     extract_user_tier,
 };
 use crate::storage::{AccountProfile, StorageError, StorageManager};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Errors returned while synchronizing Antigravity sessions and account storage.
@@ -39,6 +40,50 @@ pub(super) fn apply_desktop_session_metadata(
     }
 }
 
+/// Merges tokens from a desktop keyring JSON payload into `account`.
+///
+/// Preserves an existing refreshable `refresh_token` when `keyring_data` comes from
+/// `antigravity-unified` (`"unified": true`) and carries a different token, returning
+/// `false` so callers know credentials were left untouched.
+pub fn merge_desktop_keyring_tokens(account: &mut AccountProfile, keyring_data: &Value) -> bool {
+    let Some(tok_obj) = keyring_data.get("token") else {
+        return false;
+    };
+
+    let is_unified = keyring_data
+        .get("unified")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let existing_refresh = account
+        .refresh_token
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    let kr_refresh = tok_obj.get("refresh_token").and_then(Value::as_str);
+
+    if is_unified
+        && !existing_refresh.is_empty()
+        && kr_refresh.is_some_and(|rt| rt != existing_refresh)
+    {
+        return false;
+    }
+
+    let mut updated = false;
+    if let Some(acc) = tok_obj
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        account.access_token = Some(acc.to_string());
+        updated = true;
+    }
+    if let Some(ref_t) = kr_refresh.filter(|s| !s.trim().is_empty()) {
+        account.refresh_token = Some(ref_t.to_string());
+        updated = true;
+    }
+    updated
+}
+
 /// Discovers active Antigravity Desktop and IDE sessions, refreshes OAuth tokens,
 /// and persists the updated account registry.
 ///
@@ -60,31 +105,15 @@ pub async fn sync_from_antigravity(
         active_email = Some(d_email.clone());
         let existing = registry.accounts.entry(d_email.clone()).or_default();
 
-        let mut access_tok = existing.access_token.clone().unwrap_or_default();
-        let mut refresh_tok = existing.refresh_token.clone().unwrap_or_default();
-
         if let Some(kr) = get_desktop_keyring_token().await
             && (kr.email.is_empty() || kr.email == *d_email)
-            && let Some(tok_obj) = kr.data.get("token")
         {
-            if let Some(acc) = tok_obj.get("access_token").and_then(|v| v.as_str()) {
-                access_tok = acc.to_string();
-            }
-            if let Some(ref_t) = tok_obj.get("refresh_token").and_then(|v| v.as_str()) {
-                refresh_tok = ref_t.to_string();
-            }
+            merge_desktop_keyring_tokens(existing, &kr.data);
         }
 
         existing.email.clone_from(d_email);
         if let Some(s) = &desktop_session {
             apply_desktop_session_metadata(existing, s);
-        }
-
-        if !access_tok.is_empty() {
-            existing.access_token = Some(access_tok);
-        }
-        if !refresh_tok.is_empty() {
-            existing.refresh_token = Some(refresh_tok);
         }
 
         existing.active = Some(true);
@@ -170,7 +199,7 @@ pub async fn sync_from_antigravity(
         *acc = updated;
     }
 
-    registry.active_email = active_email.clone();
+    registry.active_email.clone_from(&active_email);
     storage.save_accounts(&registry)?;
 
     Ok((active_email, registry.accounts))

@@ -4,6 +4,7 @@ use base64::engine::general_purpose::{STANDARD as BASE64_STD, URL_SAFE_NO_PAD as
 use serde_json::Value;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
+use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as ZValue};
 
@@ -315,6 +316,43 @@ pub async fn desktop_keyring_token() -> Option<KeyringTokenRecord> {
     }
 }
 
+/// Builds `security add-generic-password` arguments with explicit `-T` ACL entries.
+#[must_use]
+pub(crate) fn macos_keychain_add_args(
+    username: &str,
+    encoded_secret: &str,
+    trusted_apps: &[PathBuf],
+) -> Vec<String> {
+    let mut args = vec![
+        "add-generic-password".to_string(),
+        "-s".to_string(),
+        DESKTOP_KEYRING_SERVICE.to_string(),
+        "-a".to_string(),
+        username.to_string(),
+        "-w".to_string(),
+        encoded_secret.to_string(),
+    ];
+    for app in trusted_apps {
+        args.push("-T".to_string());
+        args.push(app.to_string_lossy().into_owned());
+    }
+    args
+}
+
+#[cfg(target_os = "macos")]
+fn macos_trusted_antigravity_apps() -> Vec<PathBuf> {
+    const CANDIDATES: &[&str] = &[
+        "/usr/bin/security",
+        "/Applications/Antigravity.app",
+        "/Applications/Antigravity.app/Contents/Resources/bin/language_server",
+    ];
+    CANDIDATES
+        .iter()
+        .map(PathBuf::from)
+        .filter(|path| path.exists())
+        .collect()
+}
+
 /// Stores or replaces the Antigravity Desktop credential payload in the OS keyring.
 ///
 /// # Errors
@@ -387,22 +425,18 @@ pub async fn set_desktop_keyring_secret(secret_json_str: &str) -> Result<(), Key
             "{GO_KEYRING_B64_PREFIX}{}",
             BASE64_STD.encode(secret_json_str.as_bytes())
         );
+        // Delete existing item first so `-T` ACL entries (trusting Antigravity + security) are applied.
+        let _ = delete_macos_keychain_item(target_username).await;
+        let _ = delete_macos_keychain_item(stale_username).await;
+
+        let trusted_apps = macos_trusted_antigravity_apps();
+        let args = macos_keychain_add_args(target_username, &encoded_secret, &trusted_apps);
         let output = tokio::process::Command::new("security")
-            .args([
-                "add-generic-password",
-                "-U",
-                "-s",
-                DESKTOP_KEYRING_SERVICE,
-                "-a",
-                target_username,
-                "-w",
-                &encoded_secret,
-            ])
+            .args(&args)
             .output()
             .await
             .map_err(|e| KeyringError::Command(e.to_string()))?;
         if output.status.success() {
-            let _ = delete_macos_keychain_item(stale_username).await;
             Ok(())
         } else {
             Err(KeyringError::Command(

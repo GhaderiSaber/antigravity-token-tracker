@@ -207,6 +207,8 @@ enum Commands {
     Check(CheckArgs),
     /// Sync active account from Antigravity IDE / app session
     Sync,
+    /// Sign in with Google OAuth to store a refreshable token for quota tracking
+    Login,
     /// Explicitly capture and save session snapshots from active IDE / App
     #[command(alias = "save")]
     Snapshot(SnapshotArgs),
@@ -812,6 +814,50 @@ fn run_shield(args: ShieldArgs) -> ExitCode {
             print_shield_status(&cfg)
         }
     }
+}
+
+fn run_login() -> ExitCode {
+    run_async(async {
+        let profile = match tracker_lib::auth::login_with_browser().await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("✗ Login failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+
+        let storage = tracker_lib::storage::StorageManager::default();
+        let mut registry = storage.load_accounts().unwrap_or_default();
+        let email = profile.email.clone();
+        let entry = registry.accounts.entry(email.clone()).or_default();
+        entry.email.clone_from(&email);
+        if profile.name.is_some() {
+            entry.name.clone_from(&profile.name);
+        }
+        if profile.picture.is_some() {
+            entry.picture.clone_from(&profile.picture);
+        }
+        entry.access_token = profile.access_token;
+        if profile.refresh_token.is_some() {
+            entry.refresh_token = profile.refresh_token;
+        }
+        entry.token_expires_in = profile.token_expires_in;
+        entry.token_timestamp = profile.token_timestamp;
+        entry.active = Some(true);
+        entry.updated_at = profile.updated_at;
+        if entry.added_at.is_none() {
+            entry.added_at = profile.added_at;
+        }
+
+        if let Err(e) = storage.save_accounts(&registry) {
+            eprintln!("✗ Failed to save credentials: {e}");
+            return ExitCode::FAILURE;
+        }
+
+        println!("✓ Logged in as {email} (refreshable OAuth credentials saved).");
+        println!("Run `agy-token status --force` to fetch quota for this account.");
+        ExitCode::SUCCESS
+    })
 }
 
 fn run_sync() -> ExitCode {
@@ -1537,6 +1583,7 @@ fn dispatch(command: Commands) -> ExitCode {
         Commands::Watch(args) => run_watch(args),
         Commands::Check(args) => run_check(args),
         Commands::Sync => run_sync(),
+        Commands::Login => run_login(),
         Commands::Snapshot(args) => run_snapshot(args),
         Commands::List(_) => run_list(),
         Commands::Remove(args) => run_remove(args),

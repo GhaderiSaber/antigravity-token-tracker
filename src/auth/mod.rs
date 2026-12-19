@@ -13,8 +13,8 @@ pub use keyring::{
 };
 pub use models::{DiscoveredSession, KeyringTokenRecord, OAuthTokens, UserInfo};
 pub use oauth::{
-    CLIENT_ID, CLIENT_SECRETS, TOKEN_URL, USERINFO_URL, ensure_valid_token, fetch_user_info,
-    refresh_access_token,
+    CLIENT_ID, CLIENT_SECRETS, TOKEN_URL, USERINFO_URL, build_auth_url, ensure_valid_token,
+    fetch_user_info, login_with_browser, parse_oauth_callback_request, refresh_access_token,
 };
 pub use process_discovery::{
     discover_antigravity_desktop_app, discover_antigravity_ide, fetch_quota_from_desktop_app,
@@ -25,7 +25,7 @@ pub use sqlite::{
     default_ide_state_db, extract_tokens_from_state_db, extract_user_email_from_state_db,
     extract_user_tier,
 };
-pub use sync::{SyncError, sync_from_antigravity};
+pub use sync::{SyncError, merge_desktop_keyring_tokens, sync_from_antigravity};
 
 // Backwards-compatibility aliases
 pub use keyring as keyring_reader;
@@ -292,5 +292,103 @@ mod tests {
         let rec = parse_keyring_token_record(&encoded).expect("valid go-keyring-base64 JSON");
         assert_eq!(rec.email, "macuser@example.com");
         assert_eq!(rec.raw_secret, json_payload);
+    }
+
+    #[test]
+    fn test_build_auth_url_contains_required_params() {
+        let url = oauth::build_auth_url("http://127.0.0.1:43210/oauth-callback", "state-123")
+            .expect("valid auth url");
+        assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
+        assert!(url.contains("client_id="));
+        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A43210%2Foauth-callback"));
+        assert!(url.contains("response_type=code"));
+        assert!(url.contains("access_type=offline"));
+        assert!(url.contains("prompt=consent"));
+        assert!(url.contains("state=state-123"));
+    }
+
+    #[test]
+    fn test_parse_oauth_callback_request_extracts_code_state_and_error() {
+        let ok = oauth::parse_oauth_callback_request(
+            "GET /oauth-callback?code=4%2F0Abc&state=state-123 HTTP/1.1",
+        )
+        .expect("valid callback");
+        assert_eq!(ok.code.as_deref(), Some("4/0Abc"));
+        assert_eq!(ok.state.as_deref(), Some("state-123"));
+        assert_eq!(ok.error, None);
+
+        let err = oauth::parse_oauth_callback_request(
+            "GET /oauth-callback?error=access_denied&state=state-123 HTTP/1.1",
+        )
+        .expect("valid error callback");
+        assert_eq!(err.code, None);
+        assert_eq!(err.state.as_deref(), Some("state-123"));
+        assert_eq!(err.error.as_deref(), Some("access_denied"));
+
+        assert!(oauth::parse_oauth_callback_request("GET /favicon.ico HTTP/1.1").is_none());
+        assert!(oauth::parse_oauth_callback_request("POST /oauth-callback HTTP/1.1").is_none());
+    }
+
+    #[test]
+    fn test_merge_desktop_keyring_tokens_preserves_refreshable_over_unified() {
+        let unified_kr = serde_json::json!({
+            "unified": true,
+            "token": {
+                "access_token": "ya29.unified",
+                "refresh_token": "1//unified-rt"
+            }
+        });
+
+        let mut account = crate::storage::AccountProfile {
+            email: "simdatone@example.com".into(),
+            access_token: Some("ya29.login".into()),
+            refresh_token: Some("1//login-rt".into()),
+            ..Default::default()
+        };
+
+        let updated = merge_desktop_keyring_tokens(&mut account, &unified_kr);
+        assert!(
+            !updated,
+            "unified keyring must not overwrite existing refreshable token"
+        );
+        assert_eq!(account.access_token.as_deref(), Some("ya29.login"));
+        assert_eq!(account.refresh_token.as_deref(), Some("1//login-rt"));
+
+        // Non-unified keyring or missing existing refresh_token should update
+        let mut empty_acc = crate::storage::AccountProfile {
+            email: "fresh@example.com".into(),
+            ..Default::default()
+        };
+        assert!(merge_desktop_keyring_tokens(&mut empty_acc, &unified_kr));
+        assert_eq!(empty_acc.access_token.as_deref(), Some("ya29.unified"));
+        assert_eq!(empty_acc.refresh_token.as_deref(), Some("1//unified-rt"));
+
+        let legacy_kr = serde_json::json!({
+            "unified": false,
+            "token": {
+                "access_token": "ya29.legacy-new",
+                "refresh_token": "1//legacy-new"
+            }
+        });
+        assert!(merge_desktop_keyring_tokens(&mut account, &legacy_kr));
+        assert_eq!(account.access_token.as_deref(), Some("ya29.legacy-new"));
+        assert_eq!(account.refresh_token.as_deref(), Some("1//legacy-new"));
+    }
+
+    #[test]
+    fn test_macos_keychain_add_args_grants_antigravity_acl() {
+        let trusted = [
+            std::path::PathBuf::from("/usr/bin/security"),
+            std::path::PathBuf::from("/Applications/Antigravity.app"),
+        ];
+        let args = keyring::macos_keychain_add_args("antigravity-unified", "secret-val", &trusted);
+        assert!(args.windows(2).any(|w| w == ["-s", "gemini"]));
+        assert!(args.windows(2).any(|w| w == ["-a", "antigravity-unified"]));
+        assert!(args.windows(2).any(|w| w == ["-w", "secret-val"]));
+        assert!(args.windows(2).any(|w| w == ["-T", "/usr/bin/security"]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-T", "/Applications/Antigravity.app"])
+        );
     }
 }

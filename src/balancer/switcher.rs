@@ -156,16 +156,10 @@ pub async fn snapshot_desktop_session(email: &str) -> bool {
         if fs::write(&keyring_file, &record.raw_secret).is_ok() {
             copied_any = true;
 
-            if let Some(tok) = record.data.get("token")
-                && let Ok(mut reg) = load_accounts()
+            if let Ok(mut reg) = load_accounts()
                 && let Some(acc) = reg.accounts.get_mut(&clean)
+                && crate::auth::merge_desktop_keyring_tokens(acc, &record.data)
             {
-                if let Some(a_tok) = tok.get("access_token").and_then(|v| v.as_str()) {
-                    acc.access_token = Some(a_tok.to_string());
-                }
-                if let Some(r_tok) = tok.get("refresh_token").and_then(|v| v.as_str()) {
-                    acc.refresh_token = Some(r_tok.to_string());
-                }
                 acc.updated_at = Some(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
                 let _ = save_accounts(&reg);
             }
@@ -420,6 +414,10 @@ pub(crate) fn build_restore_keyring_payload(
             if !root.get("token").is_some_and(Value::is_object) {
                 root["token"] = serde_json::json!({});
             }
+            let is_unified = root
+                .get("unified")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let existing_rt = root["token"]
                 .get("refresh_token")
                 .and_then(|v| v.as_str())
@@ -430,8 +428,12 @@ pub(crate) fn build_restore_keyring_payload(
                 (Some(_), None) => true,
                 _ => false,
             };
+            let preserve_unified_rt =
+                is_unified && !existing_rt.is_empty() && acc_rt != existing_rt;
 
-            if existing_rt.is_empty() || (acc_rt != existing_rt && account_is_newer) {
+            if !preserve_unified_rt
+                && (existing_rt.is_empty() || (acc_rt != existing_rt && account_is_newer))
+            {
                 root["token"]["refresh_token"] = Value::String(acc_rt.to_string());
                 if let Some(acc_at) = acc
                     .access_token
@@ -545,10 +547,12 @@ where
                 let _ = fs::remove_dir_all(&dest);
                 let _ = copy_dir_recursive(&src, &dest);
             }
+            if let Some(parent) = desktop_dir.join("app_storage.json").parent() {
+                let _ = fs::create_dir_all(parent);
+            }
         }
-
-        update_app_storage_onboarding(&desktop_dir.join("app_storage.json"), clean_email);
     }
+    update_app_storage_onboarding(&desktop_dir.join("app_storage.json"), clean_email);
 
     let keyring_raw = if has_keyring {
         fs::read_to_string(keyring_file).ok()
@@ -663,6 +667,34 @@ fn is_process_alive(pid: i32) -> bool {
     crate::shield::shield::is_pid_alive(pid)
 }
 
+pub(crate) fn is_antigravity_desktop_process(name: &str, cmd: &str) -> bool {
+    let name_lower = name.to_lowercase();
+    let cmd_lower = cmd.to_lowercase();
+
+    // Ignore our own binaries / trackers
+    if cmd_lower.contains("antigravity-token-tracker")
+        || cmd_lower.contains("agy-token")
+        || name_lower.contains("agy-token")
+    {
+        return false;
+    }
+
+    // Must not be the IDE (which has its own independent session)
+    if cmd_lower.contains("antigravity-ide")
+        || cmd_lower.contains("antigravity ide.app")
+        || name_lower.contains("antigravity-ide")
+    {
+        return false;
+    }
+
+    cmd_lower.contains("/snap/antigravity/")
+        || cmd_lower.contains("/antigravity.app/")
+        || cmd_lower.contains("/antigravity")
+        || cmd_lower.contains("app_data_dir antigravity")
+        || name_lower == "antigravity"
+        || name_lower.starts_with("antigravity helper")
+}
+
 pub fn antigravity_pids() -> Vec<i32> {
     let mut s = System::new_with_specifics(
         RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
@@ -682,7 +714,7 @@ pub fn antigravity_pids() -> Vec<i32> {
             continue;
         }
 
-        let name = process.name().to_string_lossy().to_lowercase();
+        let name = process.name().to_string_lossy();
         let cmd = process
             .cmd()
             .iter()
@@ -690,22 +722,7 @@ pub fn antigravity_pids() -> Vec<i32> {
             .collect::<Vec<_>>()
             .join(" ");
 
-        // Ignore our own binaries / trackers
-        if cmd.contains("antigravity-token-tracker") || cmd.contains("agy-token") {
-            continue;
-        }
-
-        // Must not be the IDE (which has its own independent session)
-        if cmd.contains("antigravity-ide") || name.contains("antigravity-ide") {
-            continue;
-        }
-
-        // Match Antigravity desktop app or snap processes
-        let is_desktop = cmd.contains("/snap/antigravity/")
-            || cmd.contains("/antigravity")
-            || name == "antigravity";
-
-        if is_desktop {
+        if is_antigravity_desktop_process(&name, &cmd) {
             pids.push(pid.as_u32() as i32);
         }
     }
@@ -772,30 +789,48 @@ pub fn stop_antigravity() -> bool {
 }
 
 pub fn launch_antigravity() -> bool {
-    let bin_path = if Path::new("/snap/bin/antigravity").is_file() {
-        PathBuf::from("/snap/bin/antigravity")
-    } else {
-        PathBuf::from("antigravity")
-    };
-
-    let mut cmd = Command::new(bin_path);
-    cmd.stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        let app_target = if Path::new("/Applications/Antigravity.app").is_dir() {
+            "/Applications/Antigravity.app"
+        } else {
+            "Antigravity"
+        };
+        return Command::new("open")
+            .args(["-a", app_target])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
     }
 
-    match cmd.spawn() {
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-            true
+    #[cfg(not(target_os = "macos"))]
+    {
+        let bin_path = if Path::new("/snap/bin/antigravity").is_file() {
+            PathBuf::from("/snap/bin/antigravity")
+        } else {
+            PathBuf::from("antigravity")
+        };
+
+        let mut cmd = Command::new(bin_path);
+        cmd.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
         }
-        Err(_) => false,
+
+        match cmd.spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                true
+            }
+            Err(_) => false,
+        }
     }
 }
 
@@ -956,7 +991,15 @@ pub async fn switch_to_account(
     let mut reg = load_accounts()
         .map_err(|e| SwitchError::UpdateFailed(format!("Failed to load accounts: {e}")))?;
 
-    let current_active = reg.active_email.clone();
+    let live_desktop_email = crate::auth::discover_antigravity_desktop_app()
+        .await
+        .map(|s| s.email)
+        .or_else(|| {
+            crate::auth::read_desktop_last_login_username(
+                &default_desktop_config_dir().join("app_storage.json"),
+            )
+        });
+    let current_active = live_desktop_email.or_else(|| reg.active_email.clone());
     if let Some(ref curr) = current_active {
         if curr.eq_ignore_ascii_case(&clean) {
             return Ok(SwitchOutcome::AlreadyActive { email: clean });

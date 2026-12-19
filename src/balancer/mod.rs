@@ -439,6 +439,43 @@ mod tests {
         assert!(fb_parsed["token"].get("expiry").is_none());
     }
 
+    #[test]
+    fn test_build_restore_keyring_payload_preserves_unified_keyring_over_newer_login_token() {
+        let unified_keyring = r#"{
+            "unified": true,
+            "id_token_email": "unified@example.com",
+            "token": {
+                "access_token": "unified-access",
+                "refresh_token": "1//unified-rt"
+            }
+        }"#;
+        let newer_login_acc = crate::storage::AccountProfile {
+            email: "unified@example.com".into(),
+            access_token: Some("legacy-login-access".into()),
+            refresh_token: Some("1//legacy-login-rt".into()),
+            updated_at: Some(2000.0),
+            ..Default::default()
+        };
+
+        let payload = switcher::build_restore_keyring_payload(
+            "unified@example.com",
+            Some(unified_keyring),
+            Some(1000.0),
+            Some(&newer_login_acc),
+        )
+        .expect("unified keyring payload should be built");
+        let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed["unified"].as_bool(), Some(true));
+        assert_eq!(
+            parsed["token"]["refresh_token"].as_str(),
+            Some("1//unified-rt")
+        );
+        assert_eq!(
+            parsed["token"]["access_token"].as_str(),
+            Some("unified-access")
+        );
+    }
+
     #[tokio::test]
     async fn test_restore_desktop_session_in_dirs_propagates_keyring_errors_and_updates_storage() {
         let tmp = tempfile::tempdir().unwrap();
@@ -543,5 +580,76 @@ mod tests {
             err_both,
             SessionRestoreError::MissingCredentials(_)
         ));
+    }
+
+    #[test]
+    fn test_is_antigravity_desktop_process_matches_macos_bundle_helpers_and_language_server() {
+        assert!(switcher::is_antigravity_desktop_process(
+            "Antigravity",
+            "/Applications/Antigravity.app/Contents/MacOS/Antigravity"
+        ));
+        assert!(switcher::is_antigravity_desktop_process(
+            "Antigravity Helper (Renderer)",
+            "/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)"
+        ));
+        assert!(switcher::is_antigravity_desktop_process(
+            "language_server",
+            "/Applications/Antigravity.app/Contents/Resources/bin/language_server --app_data_dir antigravity"
+        ));
+        assert!(!switcher::is_antigravity_desktop_process(
+            "agy-token",
+            "/Users/saber/.local/bin/agy-token tray"
+        ));
+        assert!(!switcher::is_antigravity_desktop_process(
+            "language_server",
+            "/Applications/Antigravity IDE.app/Contents/Resources/bin/language_server --app_data_dir antigravity-ide"
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_restore_desktop_session_updates_onboarding_even_without_snapshot_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let desktop_dir = tmp.path().join("live_desktop");
+        std::fs::create_dir_all(&desktop_dir).unwrap();
+        std::fs::write(
+            desktop_dir.join("app_storage.json"),
+            r#"{"agy.onboarding.lastLoginUsername":"old@example.com"}"#,
+        )
+        .unwrap();
+
+        let missing_source_dir = tmp.path().join("no_snapshot/desktop");
+        let missing_keyring_file = tmp.path().join("no_snapshot/keyring_token.json");
+
+        let mut reg = crate::storage::AccountsRegistry::default();
+        reg.accounts.insert(
+            "target@example.com".into(),
+            crate::storage::AccountProfile {
+                email: "target@example.com".into(),
+                access_token: Some("ya29.target".into()),
+                refresh_token: Some("1//target-rt".into()),
+                ..Default::default()
+            },
+        );
+
+        switcher::restore_desktop_session_in_dirs(
+            "target@example.com",
+            &desktop_dir,
+            &missing_source_dir,
+            &missing_keyring_file,
+            &reg,
+            |_| async { Ok(()) },
+            || async { Ok(false) },
+        )
+        .await
+        .unwrap();
+
+        let live_storage: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(desktop_dir.join("app_storage.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            live_storage["agy.onboarding.lastLoginUsername"].as_str(),
+            Some("target@example.com")
+        );
     }
 }
