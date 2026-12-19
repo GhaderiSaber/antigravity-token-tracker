@@ -351,6 +351,7 @@ export default function TrayPopover() {
       .filter((acc) => acc && acc.email)
       .map((acc) => {
         const weeklyPct = getWeeklyPct(acc);
+        const fiveHourPct = getFiveHourPct(acc);
         const g = getGeminiGroup(acc);
         const isDesktop = Boolean(acc.is_current_desktop_session);
         const isIde = Boolean(acc.is_current_ide_session);
@@ -359,7 +360,9 @@ export default function TrayPopover() {
           acc,
           email: acc.email,
           weeklyPct,
+          fiveHourPct,
           resetTime: g?.weekly?.resetTime || null,
+          fiveHourResetTime: g?.fiveHour?.resetTime || null,
           isDesktop,
           isIde,
           isActive
@@ -621,6 +624,9 @@ export default function TrayPopover() {
                     const reset = item.resetTime
                       ? parseResetTimestamp(item.resetTime, now)
                       : null;
+                    const fiveReset = item.fiveHourResetTime
+                      ? parseResetTimestamp(item.fiveHourResetTime, now)
+                      : null;
                     const isBusy = switchingEmail === item.email;
                     return (
                       <div
@@ -639,11 +645,25 @@ export default function TrayPopover() {
                             >
                               {shortEmail(item.email)}
                             </span>
-                            <span
-                              className={`text-[10px] font-mono font-bold tabular-nums shrink-0 ${getPctTextColor(item.weeklyPct)}`}
-                            >
-                              {item.weeklyPct !== null ? `${item.weeklyPct.toFixed(0)}%` : 'N/A'}
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
+                              {item.fiveHourPct !== null && (
+                                <span
+                                  className={`text-[9px] font-semibold px-1 py-px rounded border border-white/[0.08] bg-white/[0.03] ${getPctTextColor(item.fiveHourPct)}`}
+                                  title={
+                                    fiveReset && fiveReset.diffSecs > 0
+                                      ? `5h rolling limit resets in ${formatCountdown(fiveReset.diffSecs)}`
+                                      : '5h rolling limit'
+                                  }
+                                >
+                                  5h {item.fiveHourPct.toFixed(0)}%
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] font-bold ${getPctTextColor(item.weeklyPct)}`}
+                              >
+                                {item.weeklyPct !== null ? `${item.weeklyPct.toFixed(0)}%` : 'N/A'}
+                              </span>
+                            </div>
                           </div>
 
                           <div className="mt-1 w-full h-1 rounded-full bg-white/[0.07] overflow-hidden">
@@ -665,6 +685,9 @@ export default function TrayPopover() {
                               : item.acc.is_cached
                               ? 'Cached'
                               : 'Ready'}
+                            {item.fiveHourPct !== null && fiveReset && fiveReset.diffSecs > 0
+                              ? ` · 5h ${formatCountdown(fiveReset.diffSecs)}`
+                              : ''}
                           </div>
                         </div>
 

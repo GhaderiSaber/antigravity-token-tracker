@@ -378,6 +378,7 @@ pub fn run_linux_tray_with_daemon(
 
     let initial_state = TrayState {
         indicator: initial_indicator,
+        active_five_hour_pct: None,
         active_email,
         active_summary: "Initializing quota monitor...".to_string(),
         icon_name,
