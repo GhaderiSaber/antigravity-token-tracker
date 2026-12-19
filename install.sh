@@ -20,8 +20,19 @@ fi
 echo "✓ Found Cargo $(cargo --version)"
 
 # 2. Build optimized release binary
+OS_NAME="$(uname -s)"
+CARGO_FEATURES=()
+if [ "$OS_NAME" = "Linux" ]; then
+    if command -v pkg-config &>/dev/null && pkg-config --exists webkit2gtk-4.1; then
+        echo "✓ Found webkit2gtk-4.1 — enabling Obsidian tray popover (linux-popover)"
+        CARGO_FEATURES=(--features linux-popover)
+    else
+        echo "ℹ️  webkit2gtk-4.1 not detected — building standard ksni tray (install libwebkit2gtk-4.1-dev to enable the popover)"
+    fi
+fi
+
 echo "🔨 Compiling standalone release binary..."
-cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
+cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml" "${CARGO_FEATURES[@]}"
 
 # 3. Copy binary to ~/.local/bin
 mkdir -p "$BIN_DIR"
@@ -30,7 +41,6 @@ chmod +x "$TARGET_BIN"
 echo "✓ Installed standalone executable: $TARGET_BIN"
 
 # 4. Service and Background Autostart Configuration
-OS_NAME="$(uname -s)"
 if [ "$OS_NAME" = "Darwin" ]; then
     LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
     PLIST_PATH="$LAUNCH_AGENTS_DIR/com.antigravity.token-tracker.plist"
