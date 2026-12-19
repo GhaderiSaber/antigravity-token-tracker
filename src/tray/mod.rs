@@ -2,6 +2,8 @@
 
 pub mod applet;
 pub mod icon;
+#[cfg(all(target_os = "linux", feature = "linux-popover"))]
+pub mod linux_popover;
 pub mod lock;
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -12,6 +14,8 @@ pub use icon::{
     QuotaIndicator, TrayIconBitmap, default_icon_cache_dir, ensure_cached_icon_png,
     render_tray_icon,
 };
+#[cfg(all(target_os = "linux", feature = "linux-popover"))]
+pub use linux_popover::run_linux_tray_with_daemon;
 pub use lock::{TrayError, TrayLock, TrayLockError, default_lock_path};
 #[cfg(target_os = "macos")]
 pub use macos::run_macos_tray_with_daemon;
@@ -143,6 +147,7 @@ pub fn build_tray_state_from_data(input: TrayStateInput<'_>) -> TrayState {
         backup_candidate: input.backup_candidate,
         account_quotas,
         pool_summary,
+        popover_enabled: false,
     }
 }
 
@@ -316,6 +321,7 @@ async fn handle_tray_command(
     cmd_tx: &UnboundedSender<TrayCommand>,
 ) {
     match cmd {
+        TrayCommand::TogglePopover(_) => {}
         TrayCommand::OpenDashboard => {
             tokio::task::spawn_blocking(|| {
                 if let Err(err) = open::that("http://localhost:8765") {
@@ -556,6 +562,7 @@ pub async fn run_tray_with_feed(
             backup_candidate: None,
             account_quotas: HashMap::new(),
             pool_summary: crate::quota::GeminiPoolSummary::default(),
+            popover_enabled: false,
         };
 
         let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();

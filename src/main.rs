@@ -1188,6 +1188,20 @@ fn run_daemon(args: DaemonArgs) -> ExitCode {
         };
     }
 
+    #[cfg(all(target_os = "linux", feature = "linux-popover"))]
+    if args.tray {
+        return match tracker_lib::tray::run_linux_tray_with_daemon(
+            args.interval,
+            Some(daemon_options),
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("[Tray] Error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     run_async(async move {
         let (tx, rx) = tokio::sync::watch::channel(false);
         let signal_tx = tx.clone();
@@ -1418,7 +1432,24 @@ fn run_tray(args: TrayArgs) -> ExitCode {
         };
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(target_os = "linux", feature = "linux-popover"))]
+    {
+        println!(
+            "Look for the lightning icon in your Ubuntu / Linux top bar. Press Ctrl+C to exit."
+        );
+        return match tracker_lib::tray::run_linux_tray_with_daemon(args.interval, None) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("[Tray] Error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    #[cfg(all(
+        not(target_os = "macos"),
+        not(all(target_os = "linux", feature = "linux-popover"))
+    ))]
     {
         println!(
             "Look for the lightning icon in your Ubuntu / Linux top bar. Press Ctrl+C to exit."

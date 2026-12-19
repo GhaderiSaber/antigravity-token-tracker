@@ -207,8 +207,9 @@ async fn refresh_macos_state(
     )
     .await;
 
-    let new_state =
+    let mut new_state =
         build_tray_state_from_quotas_and_geo(&q_map, &geo_info, storage, &default_icon_cache_dir());
+    new_state.popover_enabled = true;
 
     crate::web::server::broadcast_event(
         "quota_updated",
@@ -236,6 +237,7 @@ async fn handle_macos_tray_command(
     proxy: &tao::event_loop::EventLoopProxy<MacTrayEvent>,
 ) {
     match cmd {
+        TrayCommand::TogglePopover(_) => {}
         TrayCommand::OpenDashboard => {
             tokio::task::spawn_blocking(|| {
                 if let Err(err) = open::that("http://localhost:8765") {
@@ -388,6 +390,7 @@ pub fn run_macos_tray_with_daemon(
         backup_candidate: None,
         account_quotas: HashMap::new(),
         pool_summary: crate::quota::GeminiPoolSummary::default(),
+        popover_enabled: true,
     };
 
     let mut event_loop = EventLoopBuilder::<MacTrayEvent>::with_user_event().build();
@@ -508,7 +511,8 @@ pub fn run_macos_tray_with_daemon(
                         }
                     }
                     snapshot = crate::tray::wait_for_feed_snapshot(&mut feed) => {
-                        let new_state = build_tray_state_from_snapshot(&snapshot, &storage, &default_icon_cache_dir());
+                        let mut new_state = build_tray_state_from_snapshot(&snapshot, &storage, &default_icon_cache_dir());
+                        new_state.popover_enabled = true;
                         {
                             let mut st = worker_state.lock().expect("tray shared state lock poisoned");
                             *st = new_state.clone();
@@ -610,11 +614,8 @@ pub fn run_macos_tray_with_daemon(
                 }
 
                 if let Some((win, _)) = popover.as_ref() {
-                    let monitor = find_monitor_for_point(
-                        event_loop_target,
-                        rect.position.x,
-                        rect.position.y,
-                    );
+                    let monitor =
+                        find_monitor_for_point(event_loop_target, rect.position.x, rect.position.y);
                     let scale = monitor
                         .as_ref()
                         .map_or_else(|| win.scale_factor(), MonitorHandle::scale_factor);
@@ -660,7 +661,9 @@ pub fn run_macos_tray_with_daemon(
                 ..
             } => {
                 if popover_visible
-                    && popover.as_ref().is_some_and(|(win, _)| win.id() == window_id)
+                    && popover
+                        .as_ref()
+                        .is_some_and(|(win, _)| win.id() == window_id)
                 {
                     if let Some((win, _)) = popover.as_ref() {
                         win.set_visible(false);
@@ -674,7 +677,10 @@ pub fn run_macos_tray_with_daemon(
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if popover.as_ref().is_some_and(|(win, _)| win.id() == window_id) {
+                if popover
+                    .as_ref()
+                    .is_some_and(|(win, _)| win.id() == window_id)
+                {
                     if let Some((win, _)) = popover.as_ref() {
                         win.set_visible(false);
                     }

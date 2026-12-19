@@ -25,6 +25,8 @@ pub enum TrayCommand {
     ToggleBalancer,
     /// Switch the active Antigravity session to the given account email.
     SwitchAccount(String),
+    /// Toggle the native Obsidian Telemetry tray popover (with optional screen anchor coordinates).
+    TogglePopover(Option<(i32, i32)>),
     /// Open the local web dashboard in the user's default browser.
     OpenDashboard,
     /// Exit the tray event loop cleanly so D-Bus and lock resources tear down.
@@ -66,6 +68,8 @@ pub struct TrayState {
     pub account_quotas: HashMap<String, f64>,
     /// Combined Weekly Gemini quota summary across all accounts.
     pub pool_summary: GeminiPoolSummary,
+    /// Whether the native `wry` tray popover host is active for this tray session.
+    pub popover_enabled: bool,
 }
 
 /// Formats the combined Weekly Gemini pool summary for tray menu display.
@@ -189,8 +193,17 @@ impl Tray for AntigravityTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
-        self.send_cmd(TrayCommand::OpenDashboard);
+    fn activate(&mut self, x: i32, y: i32) {
+        let popover_enabled = self
+            .state
+            .lock()
+            .expect("tray state lock poisoned")
+            .popover_enabled;
+        if popover_enabled {
+            self.send_cmd(TrayCommand::TogglePopover(Some((x, y))));
+        } else {
+            self.send_cmd(TrayCommand::OpenDashboard);
+        }
     }
 
     fn watcher_offline(&self, reason: OfflineReason) -> bool {
@@ -204,10 +217,25 @@ impl Tray for AntigravityTray {
         let st = self.snapshot();
         let mut items = Vec::new();
 
+        // 0. Open Telemetry Popover (when linux-popover host is active)
+        if st.popover_enabled {
+            items.push(
+                StandardItem {
+                    label: "Open Telemetry Popover".into(),
+                    activate: Box::new(|tray: &mut Self| {
+                        tray.send_cmd(TrayCommand::TogglePopover(None));
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            items.push(MenuItem::Separator);
+        }
+
         // 1. Open Web Dashboard
         items.push(
             StandardItem {
-                label: "🌐 Open Web Dashboard".into(),
+                label: "Open Web Dashboard".into(),
                 activate: Box::new(|tray: &mut Self| {
                     tray.send_cmd(TrayCommand::OpenDashboard);
                 }),
@@ -220,9 +248,9 @@ impl Tray for AntigravityTray {
 
         // 2. Active Session summary
         let summary_label = if st.active_summary.is_empty() {
-            "● No active session detected".to_string()
+            "No active session detected".to_string()
         } else {
-            format!("● {}", st.active_summary)
+            st.active_summary.clone()
         };
         items.push(
             StandardItem {
@@ -288,21 +316,13 @@ impl Tray for AntigravityTray {
         items.push(MenuItem::Separator);
 
         // 4. IP Geolocation & Killswitch Shield
-        let shield_icon = if st.is_shield_enabled {
-            "🛡️"
-        } else {
-            "⚪"
-        };
         let shield_state = if st.is_shield_enabled { "ON" } else { "OFF" };
         let shield_label = if st.is_restricted {
-            format!("⚠️ RESTRICTED: {} (VPN Required!)", st.geo_summary)
+            format!("RESTRICTED: {} (VPN Required)", st.geo_summary)
         } else if !st.geo_summary.is_empty() {
-            format!(
-                "{shield_icon} IP: {} [Shield: {shield_state}]",
-                st.geo_summary
-            )
+            format!("IP: {} · Shield {shield_state}", st.geo_summary)
         } else {
-            format!("{shield_icon} IP Killswitch Shield: [{shield_state}]")
+            format!("IP Killswitch Shield: {shield_state}")
         };
 
         items.push(
@@ -321,7 +341,7 @@ impl Tray for AntigravityTray {
             let cand = cand_email.clone();
             items.push(
                 StandardItem {
-                    label: format!("⚡ Failover: Auto-Switch ({cand} {cand_pct:.1}%)"),
+                    label: format!("Failover: {cand} ({cand_pct:.1}%)"),
                     activate: Box::new(move |tray: &mut Self| {
                         tray.send_cmd(TrayCommand::SwitchAccount(cand.clone()));
                     }),
@@ -332,7 +352,7 @@ impl Tray for AntigravityTray {
         } else {
             items.push(
                 StandardItem {
-                    label: "🛡️ Failover: Standby None available".into(),
+                    label: "Failover: No standby available".into(),
                     enabled: false,
                     ..Default::default()
                 }
@@ -340,16 +360,11 @@ impl Tray for AntigravityTray {
             );
         }
 
-        let bal_icon = if st.is_balancer_enabled {
-            "🔄"
-        } else {
-            "⚪"
-        };
         let bal_state = if st.is_balancer_enabled { "ON" } else { "OFF" };
         let bal_strat = &st.balancer_strategy;
         items.push(
             StandardItem {
-                label: format!("{bal_icon} Auto-Balancer: [{bal_state} - {bal_strat}]"),
+                label: format!("Auto-Balancer: {bal_state} · {bal_strat}"),
                 activate: Box::new(|tray: &mut Self| {
                     tray.send_cmd(TrayCommand::ToggleBalancer);
                 }),
@@ -363,7 +378,7 @@ impl Tray for AntigravityTray {
         // 6. Refresh Quotas
         items.push(
             StandardItem {
-                label: "↻ Refresh Quotas".into(),
+                label: "Refresh Quotas".into(),
                 activate: Box::new(|tray: &mut Self| {
                     tray.send_cmd(TrayCommand::RefreshQuotas);
                 }),
@@ -375,7 +390,7 @@ impl Tray for AntigravityTray {
         // 7. Quit
         items.push(
             StandardItem {
-                label: "❌ Quit Applet".into(),
+                label: "Quit Applet".into(),
                 activate: Box::new(|tray: &mut Self| {
                     tray.send_cmd(TrayCommand::Quit);
                 }),
@@ -471,6 +486,7 @@ mod tests {
             backup_candidate: Some(("backup@example.com".into(), 87.5)),
             account_quotas,
             pool_summary: GeminiPoolSummary::default(),
+            popover_enabled: false,
         };
 
         let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();

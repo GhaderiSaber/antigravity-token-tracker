@@ -175,7 +175,12 @@ pub fn render_tray_icon(indicator: QuotaIndicator) -> (TrayIconBitmap, String) {
     let track_a = 0.35_f32;
 
     // 2×2 supersampled anti-aliasing offsets inside each pixel cell
-    let offsets = [(0.25_f32, 0.25_f32), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
+    let offsets = [
+        (0.25_f32, 0.25_f32),
+        (0.75, 0.25),
+        (0.25, 0.75),
+        (0.75, 0.75),
+    ];
     let mut argb_data = Vec::with_capacity(width * height * 4);
 
     for y in 0..height {
