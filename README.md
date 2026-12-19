@@ -1,4 +1,8 @@
-# ⚡ Antigravity Token & Weekly Quota Lifecycle Tracker
+<p>
+  <img src="assets/logo.svg" width="56" height="56" alt="Antigravity Telemetry Logo" align="left" />
+</p>
+
+# Antigravity Token & Weekly Quota Lifecycle Tracker
 
 A standalone, multi-account lifecycle monitor and alerting utility for Google Antigravity tokens and weekly quotas.
 

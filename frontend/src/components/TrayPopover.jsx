@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  Zap,
   RefreshCw,
   ExternalLink,
   Shield,
@@ -12,6 +11,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { useLiveTicker, parseResetTimestamp, formatCountdown } from '../hooks/useLiveTicker';
+import BrandLogo from './BrandLogo';
 
 const SEGMENT_COLORS = [
   '#34d399', // emerald-400
@@ -395,9 +395,7 @@ export default function TrayPopover() {
       {/* Top Bar */}
       <header className="shrink-0 flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.07] bg-[#0a0e17]/95">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 text-white flex items-center justify-center shrink-0">
-            <Zap className="w-3.5 h-3.5 fill-current" />
-          </div>
+          <BrandLogo className="w-6 h-6 shrink-0" />
           <span className="text-[13px] font-bold tracking-tight text-white truncate">
             Antigravity
           </span>

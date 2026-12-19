@@ -130,11 +130,11 @@ fn point_in_polygon(x: f32, y: f32, poly: &[(f32, f32)]) -> bool {
 pub fn render_tray_icon(indicator: QuotaIndicator) -> (TrayIconBitmap, String) {
     let width = ICON_SIZE as usize;
     let height = ICON_SIZE as usize;
-    let scale = ICON_SIZE as f32 / 48.0;
     let center_x = 32.0_f32;
     let center_y = 32.0_f32;
-    let inner_r = 15.0 * scale;
-    let outer_r = 22.0 * scale;
+    let inner_r = 21.0_f32;
+    let outer_r = 29.0_f32;
+    let badge_r = 21.5_f32;
 
     let (pct, is_exhausted) = match indicator {
         QuotaIndicator::Available(p) if p.is_finite() => (p.clamp(0.0, 100.0), false),
@@ -158,21 +158,32 @@ pub fn render_tray_icon(indicator: QuotaIndicator) -> (TrayIconBitmap, String) {
         (pct / 100.0).clamp(0.0, 1.0) as f32
     };
 
-    // Lightning bolt points scaled to 64×64 canvas
-    let bolt_pts = [
-        (26.0 * scale, 12.0 * scale),
-        (18.0 * scale, 25.0 * scale),
-        (24.0 * scale, 25.0 * scale),
-        (22.0 * scale, 36.0 * scale),
-        (30.0 * scale, 23.0 * scale),
-        (24.0 * scale, 23.0 * scale),
+    // Antigravity Delta emblem matching assets/logo.svg on the 64×64 canvas
+    let delta_pts = [
+        (32.0_f32, 18.0_f32),
+        (44.0, 41.0),
+        (37.6, 41.0),
+        (32.0, 29.8),
+        (26.4, 41.0),
+        (20.0, 41.0),
     ];
+
+    // Core dot centered under the delta arch
+    let core_cx = 32.0_f32;
+    let core_cy = 40.8_f32;
+    let core_r = 2.6_f32;
+
+    // Dark Obsidian inner disk keeps the emblem sharp on both light and dark menu bars
+    let badge_r_color = 11.0_f32;
+    let badge_g_color = 16.0_f32;
+    let badge_b_color = 27.0_f32;
+    let badge_a = 0.94_f32;
 
     // Track color: rgba(148, 163, 184, 0.35)
     let track_r = 148.0_f32;
     let track_g = 163.0_f32;
     let track_b = 184.0_f32;
-    let track_a = 0.35_f32;
+    let track_a = 0.42_f32;
 
     // 2×2 supersampled anti-aliasing offsets inside each pixel cell
     let offsets = [
@@ -196,9 +207,12 @@ pub fn render_tray_icon(indicator: QuotaIndicator) -> (TrayIconBitmap, String) {
                 let dx = px - center_x;
                 let dy = py - center_y;
                 let dist = (dx * dx + dy * dy).sqrt();
+                let core_dist = ((px - core_cx).powi(2) + (py - core_cy).powi(2)).sqrt();
 
-                let (sr, sg, sb, sa) = if point_in_polygon(px, py, &bolt_pts) {
-                    (255.0_f32, 255.0_f32, 255.0_f32, 1.0_f32)
+                let (sr, sg, sb, sa) = if core_dist <= core_r {
+                    (r, g, b, 1.0_f32)
+                } else if point_in_polygon(px, py, &delta_pts) {
+                    (248.0_f32, 250.0_f32, 252.0_f32, 1.0_f32)
                 } else if (inner_r..=outer_r).contains(&dist) {
                     let theta = dy.atan2(dx);
                     let deg = (theta.to_degrees() + 90.0).rem_euclid(360.0);
@@ -207,6 +221,8 @@ pub fn render_tray_icon(indicator: QuotaIndicator) -> (TrayIconBitmap, String) {
                     } else {
                         (track_r, track_g, track_b, track_a)
                     }
+                } else if dist < badge_r {
+                    (badge_r_color, badge_g_color, badge_b_color, badge_a)
                 } else {
                     (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32)
                 };
@@ -317,6 +333,16 @@ mod tests {
         assert_eq!(icon.height, 64);
         assert_eq!(icon.data.len(), 64 * 64 * 4);
         assert_eq!(name, "quota_72");
+
+        // Verify dark backing disk inside ring provides contrast on light menu bars.
+        let inner_idx = (32 * 64 + 16) * 4;
+        assert!(
+            icon.data[inner_idx] > 200 && icon.data[inner_idx + 1] < 30,
+            "expected opaque dark inner backing disk"
+        );
+        // Verify semantic emerald core dot under the delta arch.
+        let core_idx = (41 * 64 + 32) * 4;
+        assert_eq!(&icon.data[core_idx..core_idx + 4], &[255, 52, 211, 153]);
 
         let dir = tempdir().unwrap();
         let path = ensure_cached_icon_png(QuotaIndicator::Available(72.0), dir.path()).unwrap();

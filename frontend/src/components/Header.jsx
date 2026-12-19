@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Shield,
   RefreshCw,
-  Zap,
   Stethoscope,
   TrendingUp,
   Calendar,
@@ -10,6 +9,7 @@ import {
   Moon,
   SlidersHorizontal
 } from 'lucide-react';
+import BrandLogo from './BrandLogo';
 
 export default function Header({
   data,
@@ -54,9 +54,7 @@ export default function Header({
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Brand + Live status */}
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-sky-500/20">
-            <Zap className="w-4 h-4 fill-current" />
-          </div>
+          <BrandLogo className="w-9 h-9 shrink-0 drop-shadow-[0_4px_12px_rgba(56,189,248,0.22)]" />
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
