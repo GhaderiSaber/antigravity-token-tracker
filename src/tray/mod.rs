@@ -656,14 +656,14 @@ mod tests {
     #[test]
     fn test_render_tray_icon() {
         let (icon, name) = icon::render_tray_icon(icon::QuotaIndicator::Available(85.0));
-        assert_eq!(icon.width, 48);
-        assert_eq!(icon.height, 48);
-        assert_eq!(icon.data.len(), 48 * 48 * 4);
+        assert_eq!(icon.width, 64);
+        assert_eq!(icon.height, 64);
+        assert_eq!(icon.data.len(), 64 * 64 * 4);
         assert_eq!(name, "quota_85");
 
         let (exh_icon, exh_name) = icon::render_tray_icon(icon::QuotaIndicator::Exhausted);
         assert_eq!(exh_name, "quota_exhausted");
-        assert_eq!(exh_icon.data.len(), 48 * 48 * 4);
+        assert_eq!(exh_icon.data.len(), 64 * 64 * 4);
     }
 
     #[test]

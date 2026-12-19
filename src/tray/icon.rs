@@ -27,8 +27,8 @@ impl From<&TrayIconBitmap> for ksni::Icon {
     }
 }
 
-/// Pixel width and height of rendered StatusNotifierItem tray icons.
-const ICON_SIZE: u32 = 48;
+/// Pixel width and height of rendered StatusNotifierItem and menu bar tray icons.
+const ICON_SIZE: u32 = 64;
 
 /// Quota status rendered by the tray icon and tooltip title.
 #[must_use]
@@ -78,6 +78,17 @@ impl QuotaIndicator {
         }
     }
 
+    /// Returns a compact rounded percentage string suitable for the macOS menu bar title.
+    #[must_use]
+    pub fn menu_bar_title(self) -> String {
+        match self {
+            Self::Available(pct) if pct.is_finite() => {
+                format!("{}%", pct.clamp(0.0, 100.0).round() as u32)
+            }
+            Self::Available(_) | Self::Exhausted => "0%".to_string(),
+        }
+    }
+
     /// Returns `true` when this indicator represents an exhausted quota.
     #[must_use]
     pub const fn is_exhausted(self) -> bool {
@@ -119,22 +130,26 @@ fn point_in_polygon(x: f32, y: f32, poly: &[(f32, f32)]) -> bool {
 pub fn render_tray_icon(indicator: QuotaIndicator) -> (TrayIconBitmap, String) {
     let width = ICON_SIZE as usize;
     let height = ICON_SIZE as usize;
-    let center_x = 24.0f32;
-    let center_y = 24.0f32;
+    let scale = ICON_SIZE as f32 / 48.0;
+    let center_x = 32.0_f32;
+    let center_y = 32.0_f32;
+    let inner_r = 15.0 * scale;
+    let outer_r = 22.0 * scale;
 
     let (pct, is_exhausted) = match indicator {
         QuotaIndicator::Available(p) if p.is_finite() => (p.clamp(0.0, 100.0), false),
         QuotaIndicator::Available(_) | QuotaIndicator::Exhausted => (0.0, true),
     };
 
+    // Obsidian Telemetry semantic palette
     let (r, g, b) = if is_exhausted || pct <= 10.0 {
-        (234, 67, 53) // Red
+        (251.0_f32, 113.0_f32, 133.0_f32) // Rose #fb7185
     } else if pct <= 25.0 {
-        (251, 188, 4) // Yellow
+        (245.0, 158.0, 11.0) // Amber #f59e0b
     } else if pct <= 50.0 {
-        (66, 133, 244) // Blue
+        (56.0, 189.0, 248.0) // Sky #38bdf8
     } else {
-        (52, 168, 83) // Green
+        (52.0, 211.0, 153.0) // Emerald #34d399
     };
 
     let fraction = if is_exhausted {
@@ -143,52 +158,71 @@ pub fn render_tray_icon(indicator: QuotaIndicator) -> (TrayIconBitmap, String) {
         (pct / 100.0).clamp(0.0, 1.0) as f32
     };
 
-    // Lightning bolt points
+    // Lightning bolt points scaled to 64×64 canvas
     let bolt_pts = [
-        (26.0f32, 12.0f32),
-        (18.0, 25.0),
-        (24.0, 25.0),
-        (22.0, 36.0),
-        (30.0, 23.0),
-        (24.0, 23.0),
+        (26.0 * scale, 12.0 * scale),
+        (18.0 * scale, 25.0 * scale),
+        (24.0 * scale, 25.0 * scale),
+        (22.0 * scale, 36.0 * scale),
+        (30.0 * scale, 23.0 * scale),
+        (24.0 * scale, 23.0 * scale),
     ];
 
+    // Track color: rgba(148, 163, 184, 0.35)
+    let track_r = 148.0_f32;
+    let track_g = 163.0_f32;
+    let track_b = 184.0_f32;
+    let track_a = 0.35_f32;
+
+    // 2×2 supersampled anti-aliasing offsets inside each pixel cell
+    let offsets = [(0.25_f32, 0.25_f32), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
     let mut argb_data = Vec::with_capacity(width * height * 4);
 
     for y in 0..height {
         for x in 0..width {
-            let px = x as f32;
-            let py = y as f32;
-            let dx = px - center_x;
-            let dy = py - center_y;
-            let dist = (dx * dx + dy * dy).sqrt();
+            let mut sum_a = 0.0_f32;
+            let mut sum_pr = 0.0_f32;
+            let mut sum_pg = 0.0_f32;
+            let mut sum_pb = 0.0_f32;
 
-            let mut pixel_a = 0u8;
-            let mut pixel_r = 0u8;
-            let mut pixel_g = 0u8;
-            let mut pixel_b = 0u8;
+            for &(ox, oy) in &offsets {
+                let px = x as f32 + ox;
+                let py = y as f32 + oy;
+                let dx = px - center_x;
+                let dy = py - center_y;
+                let dist = (dx * dx + dy * dy).sqrt();
 
-            if point_in_polygon(px, py, &bolt_pts) {
-                pixel_a = 255;
-                pixel_r = 255;
-                pixel_g = 255;
-                pixel_b = 255;
-            } else if (15.0..=22.0).contains(&dist) {
-                // Thickened ring track for crisp downsampling on 16x16 / 22x22 panels.
-                let theta = dy.atan2(dx);
-                let deg = (theta.to_degrees() + 90.0).rem_euclid(360.0);
-                if deg <= fraction * 360.0 {
-                    pixel_a = 255;
-                    pixel_r = r;
-                    pixel_g = g;
-                    pixel_b = b;
+                let (sr, sg, sb, sa) = if point_in_polygon(px, py, &bolt_pts) {
+                    (255.0_f32, 255.0_f32, 255.0_f32, 1.0_f32)
+                } else if (inner_r..=outer_r).contains(&dist) {
+                    let theta = dy.atan2(dx);
+                    let deg = (theta.to_degrees() + 90.0).rem_euclid(360.0);
+                    if deg <= fraction * 360.0 && fraction > 0.0 {
+                        (r, g, b, 1.0_f32)
+                    } else {
+                        (track_r, track_g, track_b, track_a)
+                    }
                 } else {
-                    pixel_a = 180;
-                    pixel_r = 75;
-                    pixel_g = 80;
-                    pixel_b = 90;
-                }
+                    (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32)
+                };
+
+                sum_a += sa;
+                sum_pr += sr * sa;
+                sum_pg += sg * sa;
+                sum_pb += sb * sa;
             }
+
+            let avg_a = (sum_a / 4.0).clamp(0.0, 1.0);
+            let (pixel_a, pixel_r, pixel_g, pixel_b) = if sum_a > 0.0 {
+                (
+                    (avg_a * 255.0).round() as u8,
+                    (sum_pr / sum_a).round().clamp(0.0, 255.0) as u8,
+                    (sum_pg / sum_a).round().clamp(0.0, 255.0) as u8,
+                    (sum_pb / sum_a).round().clamp(0.0, 255.0) as u8,
+                )
+            } else {
+                (0, 0, 0, 0)
+            };
 
             // ksni expects ARGB32 byte order.
             argb_data.push(pixel_a);
@@ -242,30 +276,41 @@ mod tests {
 
     #[test]
     fn test_quota_indicator_variants_and_formatting() {
-        let ok = QuotaIndicator::from_percent(85.0);
-        assert_eq!(ok, QuotaIndicator::Available(85.0));
+        let ok = QuotaIndicator::from_percent(85.4);
+        assert_eq!(ok, QuotaIndicator::Available(85.4));
         assert_eq!(ok.icon_name(), "quota_85");
-        assert_eq!(ok.title_text(), "Antigravity: 85.0%");
+        assert_eq!(ok.title_text(), "Antigravity: 85.4%");
+        assert_eq!(ok.menu_bar_title(), "85%");
         assert!(!ok.is_exhausted());
+
+        let round_up = QuotaIndicator::from_percent(85.6);
+        assert_eq!(round_up.menu_bar_title(), "86%");
 
         let zero = QuotaIndicator::from_percent(0.0);
         assert_eq!(zero, QuotaIndicator::Exhausted);
         assert_eq!(zero.icon_name(), "quota_exhausted");
         assert_eq!(zero.title_text(), "Antigravity: Quota Exhausted");
+        assert_eq!(zero.menu_bar_title(), "0%");
         assert!(zero.is_exhausted());
+
+        let neg = QuotaIndicator::from_percent(-5.0);
+        assert_eq!(neg, QuotaIndicator::Exhausted);
+        assert_eq!(neg.menu_bar_title(), "0%");
 
         let nan = QuotaIndicator::from_percent(f64::NAN);
         assert_eq!(nan, QuotaIndicator::Exhausted);
+        assert_eq!(nan.menu_bar_title(), "0%");
         let over = QuotaIndicator::from_percent(150.0);
         assert_eq!(over, QuotaIndicator::Available(100.0));
+        assert_eq!(over.menu_bar_title(), "100%");
     }
 
     #[test]
     fn test_render_tray_icon_is_pure_and_cache_skips_existing_png() {
         let (icon, name) = render_tray_icon(QuotaIndicator::Available(72.0));
-        assert_eq!(icon.width, 48);
-        assert_eq!(icon.height, 48);
-        assert_eq!(icon.data.len(), 48 * 48 * 4);
+        assert_eq!(icon.width, 64);
+        assert_eq!(icon.height, 64);
+        assert_eq!(icon.data.len(), 64 * 64 * 4);
         assert_eq!(name, "quota_72");
 
         let dir = tempdir().unwrap();
