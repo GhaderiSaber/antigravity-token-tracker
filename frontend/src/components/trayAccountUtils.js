@@ -58,33 +58,36 @@ export function buildSortedTrayAccounts(accountsMap = {}) {
     });
 }
 
-export function formatAccountSubline(item, now, parseResetTimestamp, formatCountdown) {
-  const parts = [];
+export function formatAccountResets(item, now, parseResetTimestamp, formatCountdown) {
+  const surfaceLabel =
+    item.isDesktop && item.isIde
+      ? 'App + IDE'
+      : item.isDesktop
+      ? 'App'
+      : item.isIde
+      ? 'IDE'
+      : null;
 
-  if (item.isDesktop && item.isIde) parts.push('App + IDE');
-  else if (item.isDesktop) parts.push('App');
-  else if (item.isIde) parts.push('IDE');
+  const weeklyReset = item.resetTime ? parseResetTimestamp(item.resetTime, now) : null;
+  const weeklyLabel =
+    weeklyReset && weeklyReset.diffSecs > 0
+      ? `Refill ${formatCountdown(weeklyReset.diffSecs)}`
+      : item.acc?.is_cached
+      ? 'Cached'
+      : 'Ready';
 
   const fiveReset = item.fiveHourResetTime
     ? parseResetTimestamp(item.fiveHourResetTime, now)
     : null;
-  const weeklyReset = item.resetTime ? parseResetTimestamp(item.resetTime, now) : null;
-
-  if (
+  const fiveHourLabel =
     item.fiveHourPct !== null &&
     item.fiveHourPct < 100 &&
     fiveReset &&
     fiveReset.diffSecs > 0
-  ) {
-    parts.push(`5h resets ${formatCountdown(fiveReset.diffSecs)}`);
-  }
+      ? `Resets ${formatCountdown(fiveReset.diffSecs)}`
+      : item.fiveHourPct === 100
+      ? 'Full'
+      : '';
 
-  if (weeklyReset && weeklyReset.diffSecs > 0) {
-    parts.push(`W refill ${formatCountdown(weeklyReset.diffSecs)}`);
-  }
-
-  if (parts.length === 0) {
-    return item.acc?.is_cached ? 'Cached' : 'Ready';
-  }
-  return parts.join(' · ');
+  return { surfaceLabel, weeklyLabel, fiveHourLabel };
 }

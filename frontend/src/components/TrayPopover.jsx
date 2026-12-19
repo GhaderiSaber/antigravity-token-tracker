@@ -17,7 +17,7 @@ import {
   getWeeklyPct,
   getFiveHourPct,
   buildSortedTrayAccounts,
-  formatAccountSubline
+  formatAccountResets
 } from './trayAccountUtils';
 
 const SEGMENT_COLORS = [
@@ -579,7 +579,7 @@ export default function TrayPopover() {
                 <div className="space-y-1.5">
                   {sortedAccounts.map((item) => {
                     const isBusy = switchingEmail === item.email;
-                    const subline = formatAccountSubline(
+                    const { surfaceLabel, weeklyLabel, fiveHourLabel } = formatAccountResets(
                       item,
                       now,
                       parseResetTimestamp,
@@ -595,13 +595,18 @@ export default function TrayPopover() {
                         }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
                             <span
                               className="text-[11px] font-semibold text-slate-100 truncate"
                               title={item.email}
                             >
                               {shortEmail(item.email)}
                             </span>
+                            {surfaceLabel && (
+                              <span className="shrink-0 text-[8px] font-mono font-semibold uppercase tracking-wide px-1 py-px rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                                {surfaceLabel}
+                              </span>
+                            )}
                           </div>
 
                           <div className="mt-1 grid grid-cols-2 gap-2">
@@ -617,6 +622,9 @@ export default function TrayPopover() {
                                   className={`h-full rounded-full ${getBarColor(item.weeklyPct)}`}
                                   style={{ width: `${item.weeklyPct ?? 0}%` }}
                                 />
+                              </div>
+                              <div className="mt-0.5 text-[8.5px] font-mono text-slate-500 truncate tabular-nums">
+                                {weeklyLabel}
                               </div>
                             </div>
 
@@ -635,11 +643,10 @@ export default function TrayPopover() {
                                   style={{ width: `${item.fiveHourPct ?? 0}%` }}
                                 />
                               </div>
+                              <div className="mt-0.5 text-[8.5px] font-mono text-slate-500 truncate tabular-nums min-h-[12px]">
+                                {fiveHourLabel}
+                              </div>
                             </div>
-                          </div>
-
-                          <div className="mt-1 text-[9px] font-mono text-slate-500 truncate tabular-nums">
-                            {subline}
                           </div>
                         </div>
 
