@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Shield,
   RefreshCw,
+  Zap,
   Stethoscope,
   TrendingUp,
   Calendar,
