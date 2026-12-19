@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Zap,
   RefreshCw,
@@ -85,31 +85,45 @@ export default function TrayPopover() {
   const [togglingShield, setTogglingShield] = useState(false);
   const [togglingBalancer, setTogglingBalancer] = useState(false);
   const [statusMsg, setStatusMsg] = useState(null); // { kind: 'ok' | 'err', text: string }
+  const loadSeqRef = useRef(0);
+  const statusTimerRef = useRef(null);
 
   const now = useLiveTicker();
   const hasIpc = typeof window !== 'undefined' && typeof window.ipc?.postMessage === 'function';
 
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
+    };
+  }, []);
+
   const flashStatus = useCallback((kind, text) => {
     setStatusMsg({ kind, text });
-    window.setTimeout(() => {
+    if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = window.setTimeout(() => {
       setStatusMsg((prev) => (prev?.text === text ? null : prev));
     }, 3200);
   }, []);
 
   const loadData = useCallback(async (force = false) => {
+    const seq = ++loadSeqRef.current;
     if (force) setRefreshing(true);
     try {
       const resp = await fetch(force ? '/api/quota?force=true' : '/api/quota');
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const res = await resp.json();
-      setData(res);
+      if (seq === loadSeqRef.current) {
+        setData(res);
+      }
     } catch (err) {
-      if (force) {
-        flashStatus('err', `Refresh failed: ${err.message}`);
+      if (seq === loadSeqRef.current) {
+        flashStatus('err', `${force ? 'Refresh' : 'Load'} failed: ${err.message}`);
       }
     } finally {
-      setLoading(false);
-      if (force) setRefreshing(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+        if (force) setRefreshing(false);
+      }
     }
   }, [flashStatus]);
 
@@ -246,8 +260,8 @@ export default function TrayPopover() {
   };
 
   const handleToggleShield = async () => {
-    if (togglingShield) return;
-    const nextEnabled = !Boolean(data?.shield?.enabled);
+    if (togglingShield || !data) return;
+    const nextEnabled = !Boolean(data.shield?.enabled);
     setTogglingShield(true);
     try {
       const resp = await fetch('/api/shield', {
@@ -270,8 +284,8 @@ export default function TrayPopover() {
   };
 
   const handleToggleBalancer = async () => {
-    if (togglingBalancer) return;
-    const nextEnabled = !Boolean(data?.balancer?.enabled);
+    if (togglingBalancer || !data) return;
+    const nextEnabled = !Boolean(data.balancer?.enabled);
     setTogglingBalancer(true);
     try {
       const resp = await fetch('/api/balancer', {
@@ -373,7 +387,7 @@ export default function TrayPopover() {
 
   const isBalancerOn = Boolean(data?.balancer?.enabled);
   const balancerStrat = (data?.balancer?.strategy || 'watermark')
-    .replace('_', ' ')
+    .replaceAll('_', ' ')
     .toUpperCase();
 
   return (
@@ -682,7 +696,7 @@ export default function TrayPopover() {
             <section className="grid grid-cols-2 gap-1.5 pt-0.5">
               <button
                 type="button"
-                disabled={togglingShield}
+                disabled={togglingShield || !data}
                 onClick={handleToggleShield}
                 className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[10px] font-mono font-semibold border transition-colors disabled:opacity-50 ${
                   isRestricted
@@ -702,7 +716,7 @@ export default function TrayPopover() {
 
               <button
                 type="button"
-                disabled={togglingBalancer}
+                disabled={togglingBalancer || !data}
                 onClick={handleToggleBalancer}
                 className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[10px] font-mono font-semibold border transition-colors disabled:opacity-50 ${
                   isBalancerOn

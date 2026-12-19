@@ -10,7 +10,7 @@ use crate::tray::icon::{
 };
 use crate::tray::lock::{TrayError, TrayLock, TrayLockError};
 use crate::tray::popover::{
-    POPOVER_BG_RGBA, POPOVER_HEIGHT, POPOVER_URL, POPOVER_WIDTH, PopoverIpcCommand, PopoverRect,
+    POPOVER_HEIGHT, POPOVER_URL, POPOVER_WIDTH, PopoverIpcCommand, PopoverRect,
     compute_popover_position, is_allowed_popover_url, parse_popover_ipc_message,
 };
 use crate::tray::{
@@ -19,6 +19,7 @@ use crate::tray::{
 };
 use ksni::TrayMethods;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tao::dpi::{LogicalPosition, LogicalSize};
@@ -26,9 +27,10 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopWindowTarget};
 use tao::monitor::MonitorHandle;
 use tao::platform::run_return::EventLoopExtRunReturn;
+use tao::platform::unix::{WindowBuilderExtUnix, WindowExtUnix};
 use tao::window::{Window, WindowBuilder};
 use tokio::sync::mpsc::UnboundedSender;
-use wry::{WebView, WebViewBuilder};
+use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix};
 
 const POPOVER_BLUR_DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -93,15 +95,21 @@ fn build_popover_window_and_webview<T>(
         .with_title("Antigravity Telemetry")
         .with_inner_size(LogicalSize::new(POPOVER_WIDTH, POPOVER_HEIGHT))
         .with_decorations(false)
+        .with_transparent(true)
+        .with_skip_taskbar(true)
         .with_always_on_top(true)
         .with_resizable(false)
         .with_visible(false)
         .build(event_loop)
         .map_err(|err| TrayError::Tray(format!("failed to create Linux popover window: {err}")))?;
 
+    let vbox = window.default_vbox().ok_or_else(|| {
+        TrayError::Tray("Linux popover window did not expose a GTK default vbox".into())
+    })?;
+
     let webview = WebViewBuilder::new()
         .with_url(POPOVER_URL)
-        .with_background_color(POPOVER_BG_RGBA)
+        .with_transparent(true)
         .with_ipc_handler(move |req| match parse_popover_ipc_message(req.body()) {
             Some(PopoverIpcCommand::OpenDashboard) => {
                 let _ = cmd_tx.send(TrayCommand::OpenDashboard);
@@ -127,7 +135,7 @@ fn build_popover_window_and_webview<T>(
             open_external_url_if_http(url);
             false
         })
-        .build(&window)
+        .build_gtk(vbox)
         .map_err(|err| TrayError::Tray(format!("failed to create Linux popover WebView: {err}")))?;
 
     Ok((window, webview))
@@ -136,6 +144,7 @@ fn build_popover_window_and_webview<T>(
 async fn refresh_linux_state(
     storage: &StorageManager,
     shared_state: &Arc<Mutex<TrayState>>,
+    popover_active: &AtomicBool,
     service: &ksni::Handle<AntigravityTray>,
     policy: QuotaRefreshPolicy,
 ) {
@@ -150,7 +159,7 @@ async fn refresh_linux_state(
 
     let mut new_state =
         build_tray_state_from_quotas_and_geo(&q_map, &geo_info, storage, &default_icon_cache_dir());
-    new_state.popover_enabled = true;
+    new_state.popover_enabled = popover_active.load(Ordering::Acquire);
 
     crate::web::server::broadcast_event(
         "quota_updated",
@@ -174,6 +183,7 @@ async fn handle_linux_tray_command(
     cmd: TrayCommand,
     storage: &StorageManager,
     shared_state: &Arc<Mutex<TrayState>>,
+    popover_active: &AtomicBool,
     service: &ksni::Handle<AntigravityTray>,
     cmd_tx: &UnboundedSender<TrayCommand>,
     proxy: &tao::event_loop::EventLoopProxy<LinuxTrayEvent>,
@@ -256,6 +266,7 @@ async fn handle_linux_tray_command(
             refresh_linux_state(
                 storage,
                 shared_state,
+                popover_active,
                 service,
                 QuotaRefreshPolicy::ForceRefresh,
             )
@@ -389,8 +400,10 @@ pub fn run_linux_tray_with_daemon(
     let proxy = event_loop.create_proxy();
     let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();
     let shared_state = Arc::new(Mutex::new(initial_state));
+    let popover_active = Arc::new(AtomicBool::new(true));
 
     let worker_state = Arc::clone(&shared_state);
+    let worker_popover_active = Arc::clone(&popover_active);
     let worker_proxy = proxy.clone();
     let worker_cmd_tx = cmd_tx.clone();
 
@@ -500,6 +513,7 @@ pub fn run_linux_tray_with_daemon(
                                     other_cmd,
                                     &storage,
                                     &worker_state,
+                                    &worker_popover_active,
                                     &service,
                                     &worker_cmd_tx,
                                     &worker_proxy,
@@ -514,7 +528,7 @@ pub fn run_linux_tray_with_daemon(
                             &storage,
                             &default_icon_cache_dir(),
                         );
-                        new_state.popover_enabled = true;
+                        new_state.popover_enabled = worker_popover_active.load(Ordering::Acquire);
                         {
                             let mut st = worker_state.lock().expect("tray shared state lock poisoned");
                             *st = new_state;
@@ -525,6 +539,7 @@ pub fn run_linux_tray_with_daemon(
                         refresh_linux_state(
                             &storage,
                             &worker_state,
+                            &worker_popover_active,
                             &service,
                             QuotaRefreshPolicy::ForceRefresh,
                         )
@@ -565,6 +580,10 @@ pub fn run_linux_tray_with_daemon(
                     return;
                 }
 
+                if !popover_active.load(Ordering::Acquire) {
+                    return;
+                }
+
                 if popover.is_none() {
                     match build_popover_window_and_webview(
                         event_loop_target,
@@ -573,7 +592,15 @@ pub fn run_linux_tray_with_daemon(
                     ) {
                         Ok(created) => popover = Some(created),
                         Err(err) => {
-                            eprintln!("[Tray] Popover init failed ({err}); opening dashboard.");
+                            eprintln!(
+                                "[Tray] Popover init failed ({err}); falling back to ksni menu."
+                            );
+                            popover_active.store(false, Ordering::Release);
+                            shared_state
+                                .lock()
+                                .expect("tray shared state lock poisoned")
+                                .popover_enabled = false;
+                            let _ = cmd_tx.send(TrayCommand::RefreshQuotas);
                             let _ = cmd_tx.send(TrayCommand::OpenDashboard);
                             return;
                         }
@@ -582,45 +609,45 @@ pub fn run_linux_tray_with_daemon(
 
                 if let Some((win, _)) = popover.as_ref() {
                     // On X11, pin the popover near the tray icon; on Wayland let the compositor place it.
-                    if let Some((px, py)) = maybe_pos
-                        && !is_wayland_session()
-                    {
-                        let fx = f64::from(px);
-                        let fy = f64::from(py);
-                        let monitor = find_monitor_for_point(event_loop_target, fx, fy);
-                        let scale = monitor
-                            .as_ref()
-                            .map_or_else(|| win.scale_factor(), MonitorHandle::scale_factor);
-                        let screen = monitor.map_or(
-                            PopoverRect {
-                                x: 0.0,
-                                y: 0.0,
-                                width: 1920.0,
-                                height: 1080.0,
-                            },
-                            |m| {
-                                let pos = m.position();
-                                let size = m.size();
+                    if let Some((px, py)) = maybe_pos {
+                        if !is_wayland_session() {
+                            let fx = f64::from(px);
+                            let fy = f64::from(py);
+                            let monitor = find_monitor_for_point(event_loop_target, fx, fy);
+                            let scale = monitor
+                                .as_ref()
+                                .map_or_else(|| win.scale_factor(), MonitorHandle::scale_factor);
+                            let screen = monitor.map_or(
                                 PopoverRect {
-                                    x: f64::from(pos.x) / scale,
-                                    y: f64::from(pos.y) / scale,
-                                    width: f64::from(size.width) / scale,
-                                    height: f64::from(size.height) / scale,
-                                }
-                            },
-                        );
-                        let anchor = PopoverRect {
-                            x: fx / scale,
-                            y: fy / scale,
-                            width: 1.0,
-                            height: 1.0,
-                        };
-                        let (x, y) = compute_popover_position(
-                            anchor,
-                            (POPOVER_WIDTH, POPOVER_HEIGHT),
-                            screen,
-                        );
-                        win.set_outer_position(LogicalPosition::new(x, y));
+                                    x: 0.0,
+                                    y: 0.0,
+                                    width: 1920.0,
+                                    height: 1080.0,
+                                },
+                                |m| {
+                                    let pos = m.position();
+                                    let size = m.size();
+                                    PopoverRect {
+                                        x: f64::from(pos.x) / scale,
+                                        y: f64::from(pos.y) / scale,
+                                        width: f64::from(size.width) / scale,
+                                        height: f64::from(size.height) / scale,
+                                    }
+                                },
+                            );
+                            let anchor = PopoverRect {
+                                x: fx / scale,
+                                y: fy / scale,
+                                width: 1.0,
+                                height: 1.0,
+                            };
+                            let (x, y) = compute_popover_position(
+                                anchor,
+                                (POPOVER_WIDTH, POPOVER_HEIGHT),
+                                screen,
+                            );
+                            win.set_outer_position(LogicalPosition::new(x, y));
+                        }
                     }
 
                     win.set_visible(true);
@@ -678,6 +705,8 @@ pub fn run_linux_tray_with_daemon(
         }
     });
 
+    // Ensure the Tokio worker exits even if run_return terminates on display disconnect.
+    let _ = cmd_tx.send(TrayCommand::Quit);
     match worker_handle.join() {
         Ok(res) => res,
         Err(_) => Err(TrayError::Tray("Linux tray worker thread panicked".into())),

@@ -127,7 +127,6 @@ pub struct AntigravityTray {
 }
 
 #[cfg(target_os = "linux")]
-#[cfg(target_os = "linux")]
 impl AntigravityTray {
     fn snapshot(&self) -> TrayState {
         self.state.lock().expect("tray state lock poisoned").clone()

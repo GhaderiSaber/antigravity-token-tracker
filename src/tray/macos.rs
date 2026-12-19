@@ -10,7 +10,7 @@ use crate::tray::icon::{
 };
 use crate::tray::lock::{TrayError, TrayLock, TrayLockError};
 use crate::tray::popover::{
-    POPOVER_BG_RGBA, POPOVER_HEIGHT, POPOVER_URL, POPOVER_WIDTH, PopoverIpcCommand, PopoverRect,
+    POPOVER_HEIGHT, POPOVER_URL, POPOVER_WIDTH, PopoverIpcCommand, PopoverRect,
     compute_popover_position, is_allowed_popover_url, parse_popover_ipc_message,
 };
 use crate::tray::{
@@ -105,6 +105,7 @@ fn build_popover_window_and_webview<T>(
         .with_title("Antigravity Telemetry")
         .with_inner_size(LogicalSize::new(POPOVER_WIDTH, POPOVER_HEIGHT))
         .with_decorations(false)
+        .with_transparent(true)
         .with_always_on_top(true)
         .with_resizable(false)
         .with_visible(false)
@@ -113,7 +114,7 @@ fn build_popover_window_and_webview<T>(
 
     let webview = WebViewBuilder::new()
         .with_url(POPOVER_URL)
-        .with_background_color(POPOVER_BG_RGBA)
+        .with_transparent(true)
         .with_ipc_handler(move |req| match parse_popover_ipc_message(req.body()) {
             Some(PopoverIpcCommand::OpenDashboard) => {
                 let _ = cmd_tx.send(TrayCommand::OpenDashboard);
@@ -697,6 +698,8 @@ pub fn run_macos_tray_with_daemon(
         }
     });
 
+    // Ensure the Tokio worker exits even if run_return terminates on display disconnect.
+    let _ = cmd_tx.send(TrayCommand::Quit);
     let _ = worker_handle.join();
     Ok(())
 }

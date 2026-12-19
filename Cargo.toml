@@ -49,13 +49,13 @@ linux-popover = ["dep:tao", "dep:wry"]
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 ksni = "0.3.7"
 tao = { version = "0.33", optional = true }
-wry = { version = "0.51", optional = true }
+wry = { version = "0.51", features = ["transparent"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon = "0.21"
 muda = "0.17"
 tao = "0.33"
-wry = "0.51"
+wry = { version = "0.51", features = ["transparent"] }
 
 [dev-dependencies]
 trycmd = "1"

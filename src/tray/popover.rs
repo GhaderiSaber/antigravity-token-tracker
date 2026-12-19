@@ -45,6 +45,7 @@ pub enum PopoverIpcCommand {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawIpcPayload {
     cmd: String,
 }
@@ -205,6 +206,10 @@ mod tests {
             Some(PopoverIpcCommand::Quit)
         );
         assert_eq!(parse_popover_ipc_message(r#"{"cmd":"delete_all"}"#), None);
+        assert_eq!(
+            parse_popover_ipc_message(r#"{"cmd":"quit","extra":1}"#),
+            None
+        );
         assert_eq!(parse_popover_ipc_message(r#"{"other":"x"}"#), None);
         assert_eq!(parse_popover_ipc_message("not json"), None);
         assert_eq!(parse_popover_ipc_message(""), None);
@@ -218,5 +223,9 @@ mod tests {
         assert!(!is_allowed_popover_url("https://ipwho.is"));
         assert!(!is_allowed_popover_url("http://localhost:9999/evil"));
         assert!(!is_allowed_popover_url("http://localhost:8765.evil.com/"));
+        assert!(!is_allowed_popover_url("http://localhost:8765@evil.com/"));
+        assert!(!is_allowed_popover_url(r"http://localhost:8765\@evil.com/"));
+        assert!(!is_allowed_popover_url("javascript:alert(1)"));
+        assert!(!is_allowed_popover_url("file:///etc/passwd"));
     }
 }
