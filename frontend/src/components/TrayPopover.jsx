@@ -475,21 +475,35 @@ export default function TrayPopover() {
                     />
                   </div>
 
-                  <div className="mt-2 pt-2 border-t border-white/[0.06] grid grid-cols-2 gap-2 text-[10px] font-mono tabular-nums">
-                    <div>
-                      <div className="text-[9px] text-slate-500 uppercase">Weekly Refill</div>
-                      <div className="text-sky-400 font-semibold truncate">
-                        {activeWeeklyReset ? formatCountdown(activeWeeklyReset.diffSecs) : 'N/A'}
-                      </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[9px] font-mono text-slate-400 tabular-nums">
+                    <span>Weekly limit</span>
+                    <span className="text-sky-400">
+                      {activeWeeklyReset ? `Refill ${formatCountdown(activeWeeklyReset.diffSecs)}` : 'N/A'}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 pt-2 border-t border-white/[0.06] font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="text-[9px] text-slate-500 uppercase">5h Rolling</span>
+                      <span className={`font-bold ${getPctTextColor(activeFiveHourPct)}`}>
+                        {activeFiveHourPct !== null ? `${activeFiveHourPct.toFixed(1)}% left` : 'N/A'}
+                      </span>
                     </div>
-                    <div>
-                      <div className="text-[9px] text-slate-500 uppercase">5h Rolling</div>
-                      <div className="text-slate-200 font-semibold truncate">
-                        {activeFiveHourPct !== null ? `${activeFiveHourPct.toFixed(1)}%` : 'N/A'}
-                        {activeFiveReset && activeFiveReset.diffSecs > 0
-                          ? ` · ${formatCountdown(activeFiveReset.diffSecs)}`
-                          : ''}
-                      </div>
+                    <div className="mt-1 w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${getBarColor(activeFiveHourPct)}`}
+                        style={{ width: `${activeFiveHourPct ?? 0}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 text-[9px] text-slate-400 truncate">
+                      {activeFiveHourPct !== null &&
+                      activeFiveHourPct < 100 &&
+                      activeFiveReset &&
+                      activeFiveReset.diffSecs > 0
+                        ? `Resets ${formatCountdown(activeFiveReset.diffSecs)}`
+                        : activeFiveHourPct === 100
+                        ? 'Full'
+                        : 'N/A'}
                     </div>
                   </div>
 
