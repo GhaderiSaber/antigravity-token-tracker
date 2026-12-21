@@ -78,15 +78,50 @@ EOF
     echo "✓ Enabled and started macOS LaunchAgent: $PLIST_PATH"
 else
     mkdir -p "$HOME/.config/systemd/user"
+    GNOME_EXT_UUID="antigravity-telemetry@antigravity.local"
+    GNOME_EXT_SRC="$SCRIPT_DIR/gnome-extension/$GNOME_EXT_UUID"
+    GNOME_EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$GNOME_EXT_UUID"
+    if command -v gnome-shell &>/dev/null && [ -d "$GNOME_EXT_SRC" ]; then
+        mkdir -p "$HOME/.local/share/gnome-shell/extensions"
+        rm -rf "$GNOME_EXT_DIR"
+        cp -r "$GNOME_EXT_SRC" "$GNOME_EXT_DIR"
+        echo "✓ Installed GNOME Shell Telemetry Popover extension: $GNOME_EXT_DIR"
+
+        if command -v gnome-extensions &>/dev/null && gnome-extensions info "$GNOME_EXT_UUID" &>/dev/null; then
+            gnome-extensions enable "$GNOME_EXT_UUID" 2>/dev/null || true
+            echo "✓ Enabled GNOME Shell extension: $GNOME_EXT_UUID"
+        elif command -v gsettings &>/dev/null && command -v python3 &>/dev/null; then
+            python3 - "$GNOME_EXT_UUID" << 'PYEOF'
+import ast, subprocess, sys
+uuid = sys.argv[1]
+raw = subprocess.check_output(['gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'], text=True).strip()
+exts = [] if raw.startswith('@as') else ast.literal_eval(raw)
+if uuid not in exts:
+    exts.append(uuid)
+    subprocess.check_call(['gsettings', 'set', 'org.gnome.shell', 'enabled-extensions', str(exts)])
+PYEOF
+            echo "✓ Pre-enabled GNOME Shell extension: $GNOME_EXT_UUID"
+            echo "ℹ️  Note: On Wayland, log out and log back in once so GNOME Shell loads the updated extension."
+        fi
+    fi
+
+    if [ -d "$GNOME_EXT_DIR" ]; then
+        SERVICE_DESC="Antigravity Account Token & Quota Lifecycle Web Backend (Rust Native)"
+        SERVICE_EXEC="$TARGET_BIN web --port 8765"
+        echo "✓ Using web backend to avoid duplicate AppIndicator tray icon"
+    else
+        SERVICE_DESC="Antigravity Account Token & Quota Lifecycle Tray Daemon (Rust Native)"
+        SERVICE_EXEC="$TARGET_BIN tray --interval 60"
+    fi
     cat << EOF > "$HOME/.config/systemd/user/antigravity-token-tracker.service"
 [Unit]
-Description=Antigravity Account Token & Quota Lifecycle Tray Daemon (Rust Native)
+Description=$SERVICE_DESC
 After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=$TARGET_BIN tray --interval 60
+ExecStart=$SERVICE_EXEC
 Restart=on-failure
 RestartSec=5
 Environment=RUST_LOG=info
@@ -100,8 +135,9 @@ EOF
     if command -v systemctl &>/dev/null && systemctl --user status &>/dev/null; then
         systemctl --user daemon-reload 2>/dev/null || true
         if systemctl --user enable --now antigravity-token-tracker.service 2>/dev/null; then
+            systemctl --user restart antigravity-token-tracker.service 2>/dev/null || true
             rm -f "$HOME/.config/autostart/agy-token.desktop"
-            echo "✓ Enabled and started systemd user service: antigravity-token-tracker.service"
+            echo "✓ Enabled and restarted systemd user service: antigravity-token-tracker.service"
             TRAY_STARTED=true
         fi
     fi
