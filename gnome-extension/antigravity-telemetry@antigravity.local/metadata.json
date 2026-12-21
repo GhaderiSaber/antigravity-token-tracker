@@ -1,0 +1,13 @@
+{
+  "uuid": "antigravity-telemetry@antigravity.local",
+  "name": "Antigravity Telemetry Popover",
+  "description": "macOS-parity top-bar Obsidian Telemetry popover for Antigravity Token & Quota Tracker.",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "http://localhost:8765"
+}

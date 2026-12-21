@@ -1,0 +1,551 @@
+/* Antigravity Obsidian Telemetry Popover — macOS Parity Stylesheet */
+
+.agy-panel-box {
+    spacing: 5px;
+    padding: 0 2px;
+}
+
+.agy-panel-gauge {
+    width: 18px;
+    height: 18px;
+}
+
+.agy-panel-label {
+    font-size: 12px;
+    font-weight: 700;
+    font-feature-settings: "tnum";
+}
+
+.agy-tone-emerald { color: #34d399; }
+.agy-tone-sky     { color: #38bdf8; }
+.agy-tone-amber   { color: #f59e0b; }
+.agy-tone-rose    { color: #fb7185; }
+.agy-tone-muted   { color: #94a3b8; }
+
+.agy-popup-menu .popup-menu-content {
+    background-color: #07090f;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 0;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.72);
+}
+
+.agy-popup-container {
+    padding: 0;
+    spacing: 0;
+}
+
+.agy-root {
+    width: 360px;
+    max-height: 540px;
+    background-color: #07090f;
+    color: #f1f5f9;
+    font-size: 11px;
+    border-radius: 14px;
+}
+
+/* Header & Footer */
+.agy-header {
+    background-color: rgba(10, 14, 23, 0.96);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 14px 14px 0 0;
+    padding: 9px 14px;
+    spacing: 8px;
+}
+
+.agy-header-logo {
+    icon-size: 24px;
+}
+
+.agy-header-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.agy-live-pill {
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: rgba(255, 255, 255, 0.03);
+    spacing: 4px;
+}
+
+.agy-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+}
+
+.agy-live-dot-on {
+    background-color: #34d399;
+}
+
+.agy-live-dot-off {
+    background-color: #64748b;
+}
+
+.agy-live-text {
+    font-family: monospace;
+    font-size: 9px;
+    font-weight: 700;
+    color: #cbd5e1;
+}
+
+.agy-icon-btn {
+    padding: 5px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: rgba(255, 255, 255, 0.03);
+    color: #cbd5e1;
+}
+
+.agy-icon-btn:hover {
+    border-color: rgba(255, 255, 255, 0.22);
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+}
+
+/* Inline Status Line */
+.agy-status-bar {
+    padding: 5px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    spacing: 6px;
+}
+
+.agy-status-ok {
+    background-color: rgba(16, 185, 129, 0.12);
+    border-bottom-color: rgba(16, 185, 129, 0.22);
+    color: #6ee7b7;
+}
+
+.agy-status-err {
+    background-color: rgba(244, 63, 94, 0.12);
+    border-bottom-color: rgba(244, 63, 94, 0.24);
+    color: #fda4af;
+}
+
+.agy-status-text {
+    font-family: monospace;
+    font-size: 11px;
+}
+
+/* Scrollable Body */
+.agy-body-scroll {
+    max-height: 446px;
+}
+
+.agy-body {
+    padding: 11px 14px;
+    spacing: 9px;
+}
+
+.agy-loading-box {
+    padding: 52px 12px;
+    spacing: 8px;
+}
+
+.agy-loading-text {
+    font-family: monospace;
+    font-size: 11px;
+    color: #94a3b8;
+}
+
+/* Cards */
+.agy-card {
+    background-color: rgba(13, 18, 29, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 11px 12px;
+    spacing: 6px;
+}
+
+.agy-active-kicker-row {
+    spacing: 5px;
+}
+
+.agy-sky-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: #38bdf8;
+}
+
+.agy-kicker-sky {
+    font-family: monospace;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    color: #7dd3fc;
+}
+
+.agy-kicker-muted {
+    font-family: monospace;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    color: #94a3b8;
+}
+
+.agy-kicker-dim {
+    font-family: monospace;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    color: #64748b;
+}
+
+.agy-surface-synced {
+    font-family: monospace;
+    font-size: 9px;
+    font-weight: 600;
+    color: #34d399;
+}
+
+.agy-surface-split {
+    font-family: monospace;
+    font-size: 9px;
+    font-weight: 600;
+    color: #fbbf24;
+}
+
+.agy-surface-single {
+    font-family: monospace;
+    font-size: 9px;
+    color: #94a3b8;
+}
+
+.agy-active-email {
+    font-size: 12px;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.agy-hero-pct {
+    font-size: 22px;
+    font-weight: 800;
+    color: #ffffff;
+    font-feature-settings: "tnum";
+}
+
+.agy-pool-pct {
+    font-size: 17px;
+    font-weight: 800;
+    color: #34d399;
+    font-feature-settings: "tnum";
+}
+
+.agy-unit-left {
+    font-family: monospace;
+    font-size: 10px;
+    color: #94a3b8;
+}
+
+.agy-used-rose {
+    font-family: monospace;
+    font-size: 10px;
+    font-weight: 600;
+    color: #fb7185;
+    font-feature-settings: "tnum";
+}
+
+.agy-cap-dim {
+    font-family: monospace;
+    font-size: 10px;
+    color: #64748b;
+    font-feature-settings: "tnum";
+}
+
+.agy-meta-row {
+    font-family: monospace;
+    font-size: 9px;
+    color: #94a3b8;
+    font-feature-settings: "tnum";
+}
+
+.agy-meta-sky {
+    font-family: monospace;
+    font-size: 9px;
+    color: #38bdf8;
+    font-feature-settings: "tnum";
+}
+
+.agy-divider-top {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding-top: 7px;
+    margin-top: 2px;
+    spacing: 4px;
+}
+
+.agy-five-title {
+    font-family: monospace;
+    font-size: 9px;
+    color: #64748b;
+}
+
+.agy-five-pct {
+    font-family: monospace;
+    font-size: 10px;
+    font-weight: 700;
+    font-feature-settings: "tnum";
+}
+
+/* Progress Bars */
+.agy-bar-track {
+    height: 6px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.agy-bar-fill {
+    height: 6px;
+    border-radius: 999px;
+}
+
+.agy-bar-track-sm {
+    height: 4px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.07);
+}
+
+.agy-bar-fill-sm {
+    height: 4px;
+    border-radius: 999px;
+}
+
+.agy-segmented-track {
+    height: 8px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.06);
+    spacing: 1px;
+}
+
+.agy-segment-piece {
+    height: 8px;
+}
+
+.agy-bar-emerald { background-color: #34d399; }
+.agy-bar-sky     { background-color: #38bdf8; }
+.agy-bar-amber   { background-color: #f59e0b; }
+.agy-bar-rose    { background-color: #fb7185; }
+.agy-bar-muted   { background-color: #475569; }
+
+/* Split Align Buttons */
+.agy-align-row {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding-top: 7px;
+    margin-top: 2px;
+    spacing: 6px;
+}
+
+.agy-align-btn {
+    padding: 4px 8px;
+    border-radius: 8px;
+    font-family: monospace;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.agy-align-ide {
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    background-color: rgba(56, 189, 248, 0.12);
+    color: #7dd3fc;
+}
+
+.agy-align-ide:hover {
+    background-color: rgba(56, 189, 248, 0.22);
+}
+
+.agy-align-app {
+    border: 1px solid rgba(168, 85, 247, 0.32);
+    background-color: rgba(168, 85, 247, 0.12);
+    color: #d8b4fe;
+}
+
+.agy-align-app:hover {
+    background-color: rgba(168, 85, 247, 0.22);
+}
+
+/* Accounts List */
+.agy-accounts-section {
+    spacing: 6px;
+}
+
+.agy-account-row {
+    background-color: rgba(13, 18, 29, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 9px;
+    padding: 7px 10px;
+    spacing: 8px;
+}
+
+.agy-account-row-active {
+    border-color: rgba(56, 189, 248, 0.36);
+    background-color: rgba(56, 189, 248, 0.08);
+}
+
+.agy-account-name-row {
+    spacing: 5px;
+}
+
+.agy-account-name {
+    font-size: 11px;
+    font-weight: 600;
+    color: #f1f5f9;
+}
+
+.agy-surface-badge {
+    font-family: monospace;
+    font-size: 8px;
+    font-weight: 700;
+    color: #7dd3fc;
+    background-color: rgba(56, 189, 248, 0.15);
+    border: 1px solid rgba(56, 189, 248, 0.30);
+    border-radius: 4px;
+    padding: 1px 4px;
+}
+
+.agy-mini-grid {
+    spacing: 8px;
+    margin-top: 4px;
+}
+
+.agy-mini-col {
+    spacing: 2px;
+}
+
+.agy-mini-label {
+    font-family: monospace;
+    font-size: 9px;
+    color: #64748b;
+}
+
+.agy-mini-pct {
+    font-family: monospace;
+    font-size: 9px;
+    font-weight: 700;
+    font-feature-settings: "tnum";
+}
+
+.agy-mini-reset {
+    font-family: monospace;
+    font-size: 8px;
+    color: #64748b;
+    font-feature-settings: "tnum";
+}
+
+.agy-active-pill {
+    font-family: monospace;
+    font-size: 9px;
+    font-weight: 700;
+    color: #34d399;
+    background-color: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.24);
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+
+.agy-switch-btn {
+    font-family: monospace;
+    font-size: 10px;
+    font-weight: 600;
+    color: #e2e8f0;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+
+.agy-switch-btn:hover {
+    border-color: rgba(56, 189, 248, 0.60);
+    background-color: rgba(56, 189, 248, 0.16);
+    color: #bae6fd;
+}
+
+/* Quick Toggles */
+.agy-toggles-row {
+    spacing: 6px;
+    padding-top: 2px;
+}
+
+.agy-toggle-btn {
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: rgba(255, 255, 255, 0.03);
+    color: #94a3b8;
+    font-family: monospace;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.agy-toggle-btn:hover {
+    color: #e2e8f0;
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+.agy-toggle-btn-inner {
+    spacing: 5px;
+}
+
+.agy-toggle-shield-on {
+    border-color: rgba(52, 211, 153, 0.36);
+    background-color: rgba(16, 185, 129, 0.10);
+    color: #6ee7b7;
+}
+
+.agy-toggle-restricted {
+    border-color: rgba(244, 63, 94, 0.50);
+    background-color: rgba(244, 63, 94, 0.15);
+    color: #fda4af;
+}
+
+.agy-toggle-balancer-on {
+    border-color: rgba(168, 85, 247, 0.38);
+    background-color: rgba(168, 85, 247, 0.12);
+    color: #d8b4fe;
+}
+
+/* Footer */
+.agy-footer {
+    background-color: rgba(10, 14, 23, 0.96);
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 0 0 14px 14px;
+    padding: 8px 14px;
+}
+
+.agy-footer-link {
+    font-family: monospace;
+    font-size: 10px;
+    color: #38bdf8;
+    padding: 2px 0;
+}
+
+.agy-footer-link:hover {
+    color: #7dd3fc;
+}
+
+.agy-footer-quit {
+    font-family: monospace;
+    font-size: 10px;
+    color: #64748b;
+    padding: 2px 0;
+}
+
+.agy-footer-quit:hover {
+    color: #fb7185;
+}
+
+.agy-footer-btn-inner {
+    spacing: 4px;
+}
+
+.agy-empty-card {
+    background-color: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    padding: 12px;
+    color: #94a3b8;
+    font-size: 11px;
+    text-align: center;
+}
