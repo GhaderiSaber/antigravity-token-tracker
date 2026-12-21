@@ -61,3 +61,12 @@ test('Important #4: install.sh prints Wayland reload notice on reinstall when XD
     assert.ok(elifClosePos !== -1 && noticePos !== -1, 'must check XDG_SESSION_TYPE for wayland notice');
     assert.ok(noticePos > elifClosePos, 'wayland notice must be outside the gnome-extensions info if/elif block');
 });
+
+test('GNOME 50: vfunc_event returns Clutter.EVENT_PROPAGATE instead of calling super.vfunc_event', () => {
+    assert.equal(
+        extensionSrc.includes('super.vfunc_event'),
+        false,
+        'StWidget does not implement vfunc_event on GNOME Shell 50'
+    );
+    assert.match(extensionSrc, /vfunc_event\(event\)[\s\S]*?return Clutter\.EVENT_PROPAGATE;/);
+});
