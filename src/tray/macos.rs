@@ -376,7 +376,6 @@ pub fn run_macos_tray_with_daemon(
 
     let initial_state = TrayState {
         indicator: initial_indicator,
-        active_five_hour_pct: None,
         active_email,
         active_summary: "Initializing quota monitor...".to_string(),
         icon_name,
@@ -552,10 +551,7 @@ pub fn run_macos_tray_with_daemon(
                             match TrayIconBuilder::new()
                                 .with_menu(Box::new(menu))
                                 .with_menu_on_left_click(false)
-                                .with_title(
-                                    st.indicator
-                                        .menu_bar_title_with_five_hour(st.active_five_hour_pct),
-                                )
+                                .with_title(st.indicator.menu_bar_title())
                                 .with_tooltip(&st.active_summary)
                                 .with_icon(img)
                                 .build()
@@ -581,10 +577,7 @@ pub fn run_macos_tray_with_daemon(
                     if let Ok(img) = build_tray_icon_image(&st) {
                         let _ = ti.set_icon(Some(img));
                     }
-                    ti.set_title(Some(
-                        st.indicator
-                            .menu_bar_title_with_five_hour(st.active_five_hour_pct),
-                    ));
+                    ti.set_title(Some(st.indicator.menu_bar_title()));
                     let _ = ti.set_tooltip(Some(&st.active_summary));
                 }
             }

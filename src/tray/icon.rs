@@ -89,19 +89,6 @@ impl QuotaIndicator {
         }
     }
 
-    /// Returns a compact menu bar title showing both weekly remaining and optional 5-hour limit.
-    #[must_use]
-    pub fn menu_bar_title_with_five_hour(self, five_hour_pct: Option<f64>) -> String {
-        let weekly = self.menu_bar_title();
-        match five_hour_pct {
-            Some(pct) if pct.is_finite() => {
-                let fh = pct.clamp(0.0, 100.0).round() as u32;
-                format!("{weekly} · 5h {fh}%")
-            }
-            _ => weekly,
-        }
-    }
-
     /// Returns `true` when this indicator represents an exhausted quota.
     #[must_use]
     pub const fn is_exhausted(self) -> bool {
@@ -337,27 +324,6 @@ mod tests {
         let over = QuotaIndicator::from_percent(150.0);
         assert_eq!(over, QuotaIndicator::Available(100.0));
         assert_eq!(over.menu_bar_title(), "100%");
-
-        assert_eq!(
-            QuotaIndicator::from_percent(76.1).menu_bar_title_with_five_hour(Some(25.9)),
-            "76% · 5h 26%"
-        );
-        assert_eq!(
-            QuotaIndicator::from_percent(76.1).menu_bar_title_with_five_hour(None),
-            "76%"
-        );
-        assert_eq!(
-            QuotaIndicator::from_percent(76.1).menu_bar_title_with_five_hour(Some(f64::NAN)),
-            "76%"
-        );
-        assert_eq!(
-            QuotaIndicator::from_percent(76.1).menu_bar_title_with_five_hour(Some(-3.0)),
-            "76% · 5h 0%"
-        );
-        assert_eq!(
-            QuotaIndicator::from_percent(76.1).menu_bar_title_with_five_hour(Some(140.0)),
-            "76% · 5h 100%"
-        );
     }
 
     #[test]

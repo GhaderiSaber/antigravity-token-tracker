@@ -38,8 +38,6 @@ pub enum TrayCommand {
 pub struct TrayState {
     /// Current quota indicator derived from active session usage.
     pub indicator: QuotaIndicator,
-    /// Active account's 5-hour rolling remaining percentage, if available.
-    pub active_five_hour_pct: Option<f64>,
     /// Email address of the currently active session, if any.
     pub active_email: Option<String>,
     /// Human-readable active session status shown in the tooltip and menu header.
@@ -454,7 +452,6 @@ mod tests {
 
         let state = TrayState {
             indicator: QuotaIndicator::Available(60.0),
-            active_five_hour_pct: None,
             active_email: Some("active@example.com".into()),
             active_summary: "active@example.com: 60.0% remaining".into(),
             icon_name: "quota_60".into(),

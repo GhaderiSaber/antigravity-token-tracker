@@ -42,29 +42,9 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use tokio::sync::mpsc::UnboundedSender;
 
-fn primary_five_hour_remaining(quota: &AccountQuotaResult) -> Option<f64> {
-    let visible: Vec<_> = quota
-        .groups
-        .iter()
-        .filter(|g| {
-            let lower = g.display_name.to_lowercase();
-            !lower.contains("claude") && !lower.contains("gpt")
-        })
-        .collect();
-    let preferred = visible
-        .iter()
-        .find(|g| g.display_name.to_lowercase().contains("gemini"))
-        .or_else(|| visible.first());
-    preferred
-        .and_then(|g| g.five_hour.as_ref())
-        .and_then(|fh| fh.remaining_percent)
-        .filter(|pct| pct.is_finite())
-        .map(|pct| pct.clamp(0.0, 100.0))
-}
-
 fn select_active_session_summary(
     quotas: &HashMap<String, AccountQuotaResult>,
-) -> (Option<String>, QuotaIndicator, Option<f64>, String) {
+) -> (Option<String>, QuotaIndicator, String) {
     let mut active_entries: Vec<(&String, &AccountQuotaResult)> = quotas
         .iter()
         .filter(|(_, q)| q.is_current_desktop_session || q.is_current_ide_session)
@@ -74,7 +54,6 @@ fn select_active_session_summary(
         return (
             None,
             QuotaIndicator::Exhausted,
-            None,
             "No active session detected".to_string(),
         );
     }
@@ -86,21 +65,16 @@ fn select_active_session_summary(
             .then_with(|| email_a.cmp(email_b))
     });
 
-    let (primary_email, primary_quota) = active_entries[0];
-    let primary_email = primary_email.clone();
+    let primary_email = active_entries[0].0.clone();
     let min_pct = active_entries
         .iter()
         .flat_map(|(_, q)| q.groups.iter())
         .filter_map(|g| g.weekly.as_ref().and_then(|w| w.remaining_percent))
         .fold(100.0_f64, f64::min);
 
-    let five_hour_pct = primary_five_hour_remaining(primary_quota);
     let indicator = QuotaIndicator::from_percent(min_pct);
-    let summary = match five_hour_pct {
-        Some(fh) => format!("{primary_email}: {min_pct:.1}% weekly · {fh:.1}% 5h"),
-        None => format!("{primary_email}: {min_pct:.1}% remaining"),
-    };
-    (Some(primary_email), indicator, five_hour_pct, summary)
+    let summary = format!("{primary_email}: {min_pct:.1}% remaining");
+    (Some(primary_email), indicator, summary)
 }
 
 /// Inputs used by [`build_tray_state_from_data`] to construct a [`TrayState`].
@@ -133,8 +107,7 @@ pub fn build_tray_state_from_data(input: TrayStateInput<'_>) -> TrayState {
     let mut accounts = input.accounts;
     accounts.sort_by(|a, b| a.email.cmp(&b.email));
 
-    let (active_email, indicator, active_five_hour_pct, active_summary) =
-        select_active_session_summary(input.quotas);
+    let (active_email, indicator, active_summary) = select_active_session_summary(input.quotas);
     let (icon, icon_name) = render_tray_icon(indicator);
     if let Err(err) = ensure_cached_icon_png(indicator, input.icon_cache_dir) {
         eprintln!("[Tray] Warning: failed to cache tray icon PNG: {err}");
@@ -159,7 +132,6 @@ pub fn build_tray_state_from_data(input: TrayStateInput<'_>) -> TrayState {
 
     TrayState {
         indicator,
-        active_five_hour_pct,
         active_email,
         active_summary,
         icon_name,
@@ -575,7 +547,6 @@ pub async fn run_tray_with_feed(
 
         let initial_state = TrayState {
             indicator: initial_indicator,
-            active_five_hour_pct: None,
             active_email,
             active_summary: "Initializing quota monitor...".to_string(),
             icon_name,
@@ -1307,60 +1278,5 @@ mod tests {
         assert_eq!(state.pool_summary.accounts_counted, 2);
         assert!((state.pool_summary.remaining_pct - 120.0).abs() < 1e-6);
         assert!((state.pool_summary.consumed_pct - 80.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_build_tray_state_captures_active_five_hour_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut quotas = HashMap::new();
-        quotas.insert(
-            "active@example.com".to_string(),
-            AccountQuotaResult {
-                email: "active@example.com".to_string(),
-                name: String::new(),
-                tier: "Standard".to_string(),
-                is_current_ide_session: false,
-                is_current_desktop_session: true,
-                groups: vec![crate::quota::QuotaGroup {
-                    display_name: "Gemini Models".to_string(),
-                    description: None,
-                    weekly: Some(crate::quota::QuotaBucket {
-                        remaining_percent: Some(76.1),
-                        ..Default::default()
-                    }),
-                    five_hour: Some(crate::quota::QuotaBucket {
-                        remaining_percent: Some(25.9),
-                        ..Default::default()
-                    }),
-                }],
-                models: Vec::new(),
-                checked_at: 0.0,
-                is_cached: false,
-                error: None,
-            },
-        );
-
-        let state = build_tray_state_from_data(TrayStateInput {
-            quotas: &quotas,
-            accounts: Vec::new(),
-            geo_info: &EgressGeo::default(),
-            is_shield_enabled: false,
-            is_balancer_enabled: false,
-            balancer_strategy: BalancerStrategy::ExpiryFirst,
-            backup_candidate: None,
-            icon_cache_dir: dir.path(),
-        });
-
-        assert_eq!(state.active_five_hour_pct, Some(25.9));
-        assert_eq!(
-            state.active_summary,
-            "active@example.com: 76.1% weekly · 25.9% 5h"
-        );
-        assert_eq!(
-            state
-                .indicator
-                .menu_bar_title_with_five_hour(state.active_five_hour_pct),
-            "76% · 5h 26%"
-        );
     }
 }
