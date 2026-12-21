@@ -101,6 +101,9 @@ if uuid not in exts:
     subprocess.check_call(['gsettings', 'set', 'org.gnome.shell', 'enabled-extensions', str(exts)])
 PYEOF
             echo "✓ Pre-enabled GNOME Shell extension: $GNOME_EXT_UUID"
+        fi
+
+        if [ "${XDG_SESSION_TYPE:-}" = "wayland" ]; then
             echo "ℹ️  Note: On Wayland, log out and log back in once so GNOME Shell loads the updated extension."
         fi
     fi

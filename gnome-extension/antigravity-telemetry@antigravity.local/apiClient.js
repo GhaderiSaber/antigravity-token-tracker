@@ -114,17 +114,18 @@ export class ApiClient {
     }
 
     _closeSseStream() {
-        if (this._sseStream) {
-            try {
-                this._sseStream.close(null);
-            } catch {
-                // ignore close errors during teardown
-            }
-            this._sseStream = null;
-        }
         if (this._sseCancellable) {
             this._sseCancellable.cancel();
             this._sseCancellable = null;
+        }
+        if (this._sseStream) {
+            const stream = this._sseStream;
+            this._sseStream = null;
+            try {
+                stream.close_async(GLib.PRIORITY_DEFAULT, null, null);
+            } catch {
+                // ignore close errors during teardown
+            }
         }
     }
 

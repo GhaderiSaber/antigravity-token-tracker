@@ -41,6 +41,7 @@ const AntigravityIndicator = GObject.registerClass(
 class AntigravityIndicator extends PanelMenu.Button {
     _init(extensionDir) {
         super._init(0.5, 'Antigravity Telemetry');
+        this._clickGesture?.set_enabled(false);
 
         this._destroyed = false;
         this._data = null;
@@ -211,6 +212,8 @@ class AntigravityIndicator extends PanelMenu.Button {
     }
 
     _flashStatus(kind, text) {
+        if (this._destroyed)
+            return;
         this._statusMsg = {kind, text};
         if (this._statusTimerId) {
             GLib.source_remove(this._statusTimerId);
@@ -287,6 +290,8 @@ class AntigravityIndicator extends PanelMenu.Button {
         this._render();
         try {
             const res = await this._api.switchAccount(email, 'both');
+            if (this._destroyed)
+                return;
             if (res?.success) {
                 this._flashStatus('ok', `Switched to ${shortEmail(email)}`);
                 await this._loadData(false);
@@ -310,6 +315,8 @@ class AntigravityIndicator extends PanelMenu.Button {
         this._render();
         try {
             const res = await this._api.syncSurfaces(target);
+            if (this._destroyed)
+                return;
             if (res?.success) {
                 this._flashStatus('ok', target === 'ide' ? 'IDE aligned to App' : 'App aligned to IDE');
                 await this._loadData(false);
@@ -335,6 +342,8 @@ class AntigravityIndicator extends PanelMenu.Button {
         this._render();
         try {
             const res = await this._api.setShieldEnabled(nextEnabled);
+            if (this._destroyed)
+                return;
             if (!res?.error) {
                 this._flashStatus('ok', `Geo-Shield ${nextEnabled ? 'enabled' : 'disabled'}`);
                 await this._loadData(false);
@@ -360,6 +369,8 @@ class AntigravityIndicator extends PanelMenu.Button {
         this._render();
         try {
             const res = await this._api.setBalancerEnabled(nextEnabled);
+            if (this._destroyed)
+                return;
             if (!res?.error) {
                 this._flashStatus('ok', `Balancer ${nextEnabled ? 'enabled' : 'disabled'}`);
                 await this._loadData(false);
@@ -451,6 +462,8 @@ class AntigravityIndicator extends PanelMenu.Button {
     }
 
     _render() {
+        if (this._destroyed)
+            return;
         const prevAdj = safeScrollAdjustment(this._bodyScroll);
         const prevScrollY = prevAdj ? prevAdj.get_value() : 0;
 
