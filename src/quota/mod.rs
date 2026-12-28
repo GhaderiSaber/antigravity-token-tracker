@@ -598,4 +598,128 @@ mod tests {
         assert!((mixed_summary.remaining_pct - 140.0).abs() < 1e-6);
         assert!((mixed_summary.consumed_pct - 160.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn test_merge_summary_and_models_backfills_missing_gemini_group() {
+        let summary = json!({
+            "groups": [
+                {
+                    "displayName": "Claude and GPT models",
+                    "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+                    "buckets": [
+                        {
+                            "bucketId": "3p-weekly",
+                            "window": "weekly",
+                            "displayName": "Weekly Limit Remaining",
+                            "remainingFraction": 1.0
+                        },
+                        {
+                            "bucketId": "3p-5h",
+                            "window": "5h",
+                            "displayName": "Five Hour Limit Remaining",
+                            "remainingFraction": 1.0
+                        }
+                    ]
+                }
+            ]
+        });
+        let models = json!({
+            "buckets": [
+                {
+                    "modelId": "claude-opus-5-5-high",
+                    "remainingFraction": 0.5,
+                    "resetTime": "2026-12-28T07:55:07Z"
+                },
+                {
+                    "modelId": "gemini-2.5-flash",
+                    "remainingFraction": 0.932_626_1,
+                    "resetTime": "2026-12-28T07:37:34Z"
+                },
+                {
+                    "modelId": "tab_flash_lite_preview",
+                    "remainingFraction": 1.0
+                }
+            ]
+        });
+
+        let (groups, parsed_models) = quota::merge_summary_and_models(&summary, Some(&models));
+        assert_eq!(parsed_models.len(), 3);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].display_name, "Gemini Models");
+        let w = groups[0].weekly.as_ref().expect("expected weekly bucket");
+        assert_eq!(w.remaining_percent, Some(93.26));
+        assert_eq!(w.reset_time.as_deref(), Some("2026-12-28T07:37:34Z"));
+        assert!(groups[0].five_hour.is_none());
+        assert_eq!(groups[1].display_name, "Claude and GPT models");
+    }
+
+    #[test]
+    fn test_merge_summary_and_models_preserves_existing_gemini_group() {
+        let summary = json!({
+            "groups": [
+                {
+                    "displayName": "Gemini Models",
+                    "buckets": [
+                        {
+                            "bucketId": "gemini-weekly",
+                            "window": "weekly",
+                            "remainingFraction": 0.80,
+                            "resetTime": "2027-01-03T10:00:00Z"
+                        }
+                    ]
+                },
+                {
+                    "displayName": "Claude and GPT models",
+                    "buckets": [
+                        {
+                            "bucketId": "3p-weekly",
+                            "window": "weekly",
+                            "remainingFraction": 1.0
+                        }
+                    ]
+                }
+            ]
+        });
+        let models = json!({
+            "buckets": [
+                {
+                    "modelId": "gemini-2.5-flash",
+                    "remainingFraction": 0.99,
+                    "resetTime": "2026-12-28T07:37:34Z"
+                }
+            ]
+        });
+
+        let (groups, _) = quota::merge_summary_and_models(&summary, Some(&models));
+        assert_eq!(groups.len(), 2);
+        assert_eq!(
+            groups[0].weekly.as_ref().and_then(|w| w.remaining_percent),
+            Some(80.0)
+        );
+        assert_eq!(
+            groups[0]
+                .weekly
+                .as_ref()
+                .and_then(|w| w.reset_time.as_deref()),
+            Some("2027-01-03T10:00:00Z")
+        );
+    }
+
+    #[test]
+    fn test_backfill_missing_gemini_group_falls_back_to_tab_models() {
+        let mut groups = Vec::new();
+        let models = vec![ModelQuota {
+            model_id: "tab_flash_lite_preview".to_string(),
+            remaining_fraction: Some(0.65),
+            remaining_percent: Some(65.0),
+            reset_time: None,
+        }];
+
+        assert!(quota::backfill_missing_gemini_group(&mut groups, &models));
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            groups[0].weekly.as_ref().and_then(|w| w.remaining_percent),
+            Some(65.0)
+        );
+    }
 }

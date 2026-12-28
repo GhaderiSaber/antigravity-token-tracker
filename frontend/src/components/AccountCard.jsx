@@ -171,7 +171,9 @@ export default function AccountCard({ account, now, onSwitchAccount }) {
             const f = g.fiveHour;
             const wPct = Math.min(100, Math.max(0, Number.isFinite(w?.remainingPercent) ? w.remainingPercent : 0));
             const wUsedPct = Math.max(0, 100 - wPct);
-            const fPct = Math.min(100, Math.max(0, Number.isFinite(f?.remainingPercent) ? f.remainingPercent : 0));
+            const fPct = Number.isFinite(f?.remainingPercent)
+              ? Math.min(100, Math.max(0, f.remainingPercent))
+              : null;
 
             const wReset = w ? parseResetTimestamp(w.resetTime, now) : null;
             const wCountdownStr = wReset ? formatCountdown(wReset.diffSecs) : 'N/A';
@@ -222,13 +224,17 @@ export default function AccountCard({ account, now, onSwitchAccount }) {
                     <span>5h Rolling</span>
                     <span className="flex items-center gap-2">
                       <span className="text-[10px]">Reset {fCountdownStr}</span>
-                      <strong className="text-slate-800 dark:text-slate-200">{fPct.toFixed(1)}%</strong>
+                      <strong className="text-slate-800 dark:text-slate-200">
+                        {fPct !== null ? `${fPct.toFixed(1)}%` : 'N/A'}
+                      </strong>
                     </span>
                   </div>
                   <div className="w-full h-1.5 bg-slate-200 dark:bg-white/[0.08] rounded-full overflow-hidden">
                     <div
-                      className={`h-full rounded-full transition-all duration-500 ${getBarColor(fPct)}`}
-                      style={{ width: `${fPct}%` }}
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        fPct !== null ? getBarColor(fPct) : 'bg-slate-600'
+                      }`}
+                      style={{ width: `${fPct ?? 0}%` }}
                     />
                   </div>
                 </div>
