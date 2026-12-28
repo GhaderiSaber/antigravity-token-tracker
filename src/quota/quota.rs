@@ -33,7 +33,9 @@ pub const QUOTA_AVAILABLE_MODELS_URL: &str =
 pub const CACHE_TTL_SECONDS: f64 = 600.0;
 
 const QUOTA_HTTP_TIMEOUT_SECS: u64 = 12;
-const QUOTA_USER_AGENT: &str = "antigravity/2.40.0";
+pub(super) const QUOTA_USER_AGENT: &str = "antigravity/hub/2.43.1";
+pub(super) const CLOUDCODE_ACCOUNT_TRACK_HEADER: &str = "X-Aicode-Account-Track";
+pub(super) const CLOUDCODE_ACCOUNT_TRACK_VALUE: &str = "consumer";
 
 static QUOTA_CACHE: LazyLock<Mutex<HashMap<String, (f64, AccountQuotaResult)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -75,7 +77,7 @@ impl QuotaFetchContext {
     }
 }
 
-fn build_quota_http_client() -> Option<reqwest::Client> {
+pub(super) fn build_quota_http_client() -> Option<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(QUOTA_HTTP_TIMEOUT_SECS))
         .user_agent(QUOTA_USER_AGENT)
@@ -528,16 +530,28 @@ pub(super) fn format_cloudcode_api_error(status: u16, body: &str) -> String {
     }
 }
 
+pub(super) fn build_cloudcode_post_request(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+) -> reqwest::RequestBuilder {
+    client
+        .post(url)
+        .bearer_auth(token)
+        .header("Content-Type", "application/json")
+        .header(
+            CLOUDCODE_ACCOUNT_TRACK_HEADER,
+            CLOUDCODE_ACCOUNT_TRACK_VALUE,
+        )
+        .body("{}")
+}
+
 async fn post_cloudcode_json(
     client: &reqwest::Client,
     url: &str,
     token: &str,
 ) -> Result<Value, String> {
-    let resp = client
-        .post(url)
-        .bearer_auth(token)
-        .header("Content-Type", "application/json")
-        .body("{}")
+    let resp = build_cloudcode_post_request(client, url, token)
         .send()
         .await
         .map_err(|e| format!("CloudCode API request failed: {e}"))?;
@@ -552,10 +566,121 @@ async fn post_cloudcode_json(
     }
 }
 
+fn is_gemini_group_name(display_name: &str) -> bool {
+    display_name.to_lowercase().contains("gemini")
+}
+
+fn has_gemini_weekly_quota(groups: &[QuotaGroup]) -> bool {
+    groups.iter().any(|group| {
+        is_gemini_group_name(&group.display_name)
+            && group
+                .weekly
+                .as_ref()
+                .and_then(|bucket| bucket.remaining_percent)
+                .is_some_and(f64::is_finite)
+    })
+}
+
+fn collect_gemini_model_entries(models: &[ModelQuota]) -> Vec<(String, f64, Option<String>)> {
+    let mut gemini_chat: Vec<(String, f64, Option<String>)> = Vec::new();
+    let mut gemini_tab: Vec<(String, f64, Option<String>)> = Vec::new();
+
+    for model in models {
+        let lower_id = model.model_id.to_lowercase();
+        if lower_id.contains("claude") || lower_id.contains("gpt") {
+            continue;
+        }
+        let Some(frac) = model
+            .remaining_fraction
+            .or_else(|| model.remaining_percent.map(|p| p / 100.0))
+            .filter(|f| f.is_finite())
+        else {
+            continue;
+        };
+        let reset = model
+            .reset_time
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let entry = (model.model_id.clone(), frac, reset);
+        if lower_id.starts_with("tab_") {
+            gemini_tab.push(entry);
+        } else {
+            gemini_chat.push(entry);
+        }
+    }
+
+    if gemini_chat.is_empty() {
+        gemini_tab
+    } else {
+        gemini_chat
+    }
+}
+
+/// Backfills a `"Gemini Models"` quota group from per-model quota buckets when
+/// `retrieveUserQuotaSummary` returns `200 OK` without a Gemini weekly entry.
+pub(super) fn backfill_missing_gemini_group(
+    groups: &mut Vec<QuotaGroup>,
+    models: &[ModelQuota],
+) -> bool {
+    if has_gemini_weekly_quota(groups) {
+        return false;
+    }
+
+    let entries = collect_gemini_model_entries(models);
+    let Some(mut gemini_group) =
+        build_group_from_model_entries("Gemini Models", "gemini-weekly", &entries)
+    else {
+        return false;
+    };
+    let five_hour_bucket = gemini_group.weekly.as_ref().map(|w| QuotaBucket {
+        bucket_id: Some("gemini-5h".to_string()),
+        window: Some("5h".to_string()),
+        display_name: Some("Five Hour Limit Remaining".to_string()),
+        remaining_fraction: w.remaining_fraction,
+        remaining_percent: w.remaining_percent,
+        reset_time: w.reset_time.clone(),
+        description: None,
+        ..Default::default()
+    });
+    gemini_group.five_hour = five_hour_bucket;
+    gemini_group.description =
+        Some("Derived from per-model quota (summary omitted Gemini group)".to_string());
+
+    if let Some(existing) = groups
+        .iter_mut()
+        .find(|g| is_gemini_group_name(&g.display_name))
+    {
+        existing.weekly = gemini_group.weekly;
+        if existing.five_hour.is_none() {
+            existing.five_hour = gemini_group.five_hour;
+        }
+        if existing.description.is_none() {
+            existing.description = gemini_group.description;
+        }
+    } else {
+        groups.insert(0, gemini_group);
+    }
+    true
+}
+
+/// Merges a `retrieveUserQuotaSummary` response with optional `retrieveUserQuota` model buckets,
+/// synthesizing a `"Gemini Models"` group if the summary omitted one.
+pub(super) fn merge_summary_and_models(
+    summary: &Value,
+    models: Option<&Value>,
+) -> (Vec<QuotaGroup>, Vec<ModelQuota>) {
+    let mut parsed_groups = parse_quota_summary(summary);
+    let parsed_models = models.map(parse_models_quota).unwrap_or_default();
+    backfill_missing_gemini_group(&mut parsed_groups, &parsed_models);
+    (parsed_groups, parsed_models)
+}
+
 enum CloudCodeQuotaFetch {
     Structured {
         summary: Value,
         models: Option<Value>,
+        available_models: Option<Value>,
     },
     AvailableModels {
         groups: Vec<QuotaGroup>,
@@ -600,10 +725,22 @@ async fn fetch_from_cloudcode_api(
         post_cloudcode_json(client, QUOTA_MODELS_URL, &token),
     );
     match summary_res {
-        Ok(summary) => CloudCodeQuotaFetch::Structured {
-            summary,
-            models: models_res.ok(),
-        },
+        Ok(summary) => {
+            let models = models_res.ok();
+            let (parsed_groups, _) = merge_summary_and_models(&summary, models.as_ref());
+            let available_models = if has_gemini_weekly_quota(&parsed_groups) {
+                None
+            } else {
+                post_cloudcode_json(client, QUOTA_AVAILABLE_MODELS_URL, &token)
+                    .await
+                    .ok()
+            };
+            CloudCodeQuotaFetch::Structured {
+                summary,
+                models,
+                available_models,
+            }
+        }
         Err(summary_err) => {
             if let Ok(avail_val) =
                 post_cloudcode_json(client, QUOTA_AVAILABLE_MODELS_URL, &token).await
@@ -644,10 +781,30 @@ async fn fetch_account_quota_inner(
         Some((parse_quota_summary(&summary_val), Vec::new()))
     } else {
         match fetch_from_cloudcode_api(account, ctx.client.as_ref()).await {
-            CloudCodeQuotaFetch::Structured { summary, models } => Some((
-                parse_quota_summary(&summary),
-                models.as_ref().map(parse_models_quota).unwrap_or_default(),
-            )),
+            CloudCodeQuotaFetch::Structured {
+                summary,
+                models,
+                available_models,
+            } => {
+                let (mut groups, mut parsed_models) =
+                    merge_summary_and_models(&summary, models.as_ref());
+                if !has_gemini_weekly_quota(&groups)
+                    && let Some(avail) = available_models.as_ref()
+                {
+                    let (avail_groups, avail_models) = parse_available_models_quota(avail);
+                    if !backfill_missing_gemini_group(&mut groups, &avail_models)
+                        && let Some(gemini_g) = avail_groups
+                            .into_iter()
+                            .find(|g| is_gemini_group_name(&g.display_name))
+                    {
+                        groups.insert(0, gemini_g);
+                    }
+                    if parsed_models.is_empty() {
+                        parsed_models = avail_models;
+                    }
+                }
+                Some((groups, parsed_models))
+            }
             CloudCodeQuotaFetch::AvailableModels { groups, models } => Some((groups, models)),
             CloudCodeQuotaFetch::Unavailable(err) => {
                 api_error = err;

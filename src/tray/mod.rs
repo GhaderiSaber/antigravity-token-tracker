@@ -66,11 +66,29 @@ fn select_active_session_summary(
     });
 
     let primary_email = active_entries[0].0.clone();
-    let min_pct = active_entries
+    let gemini_min = active_entries
         .iter()
         .flat_map(|(_, q)| q.groups.iter())
-        .filter_map(|g| g.weekly.as_ref().and_then(|w| w.remaining_percent))
-        .fold(100.0_f64, f64::min);
+        .filter(|g| g.display_name.to_lowercase().contains("gemini"))
+        .filter_map(|g| {
+            g.weekly
+                .as_ref()
+                .and_then(|w| w.remaining_percent)
+                .filter(|p| p.is_finite())
+        })
+        .reduce(f64::min);
+    let min_pct = gemini_min.unwrap_or_else(|| {
+        active_entries
+            .iter()
+            .flat_map(|(_, q)| q.groups.iter())
+            .filter_map(|g| {
+                g.weekly
+                    .as_ref()
+                    .and_then(|w| w.remaining_percent)
+                    .filter(|p| p.is_finite())
+            })
+            .fold(100.0_f64, f64::min)
+    });
 
     let indicator = QuotaIndicator::from_percent(min_pct);
     let summary = format!("{primary_email}: {min_pct:.1}% remaining");
@@ -1278,5 +1296,49 @@ mod tests {
         assert_eq!(state.pool_summary.accounts_counted, 2);
         assert!((state.pool_summary.remaining_pct - 120.0).abs() < 1e-6);
         assert!((state.pool_summary.consumed_pct - 80.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_select_active_session_summary_prefers_gemini_over_third_party() {
+        let mut quotas = HashMap::new();
+        quotas.insert(
+            "active@example.com".to_string(),
+            AccountQuotaResult {
+                email: "active@example.com".into(),
+                name: String::new(),
+                tier: "Pro".into(),
+                is_current_ide_session: false,
+                is_current_desktop_session: true,
+                groups: vec![
+                    crate::quota::QuotaGroup {
+                        display_name: "Gemini Models".into(),
+                        description: None,
+                        weekly: Some(crate::quota::QuotaBucket {
+                            remaining_percent: Some(93.3),
+                            ..Default::default()
+                        }),
+                        five_hour: None,
+                    },
+                    crate::quota::QuotaGroup {
+                        display_name: "Claude and GPT models".into(),
+                        description: None,
+                        weekly: Some(crate::quota::QuotaBucket {
+                            remaining_percent: Some(12.0),
+                            ..Default::default()
+                        }),
+                        five_hour: None,
+                    },
+                ],
+                models: Vec::new(),
+                checked_at: 0.0,
+                is_cached: false,
+                error: None,
+            },
+        );
+
+        let (email, indicator, summary) = select_active_session_summary(&quotas);
+        assert_eq!(email.as_deref(), Some("active@example.com"));
+        assert_eq!(indicator, QuotaIndicator::Available(93.3));
+        assert_eq!(summary, "active@example.com: 93.3% remaining");
     }
 }
