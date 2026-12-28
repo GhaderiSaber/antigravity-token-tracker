@@ -33,7 +33,9 @@ pub const QUOTA_AVAILABLE_MODELS_URL: &str =
 pub const CACHE_TTL_SECONDS: f64 = 600.0;
 
 const QUOTA_HTTP_TIMEOUT_SECS: u64 = 12;
-const QUOTA_USER_AGENT: &str = "antigravity/2.40.0";
+pub(super) const QUOTA_USER_AGENT: &str = "antigravity/hub/2.43.1";
+pub(super) const CLOUDCODE_ACCOUNT_TRACK_HEADER: &str = "X-Aicode-Account-Track";
+pub(super) const CLOUDCODE_ACCOUNT_TRACK_VALUE: &str = "consumer";
 
 static QUOTA_CACHE: LazyLock<Mutex<HashMap<String, (f64, AccountQuotaResult)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -75,7 +77,7 @@ impl QuotaFetchContext {
     }
 }
 
-fn build_quota_http_client() -> Option<reqwest::Client> {
+pub(super) fn build_quota_http_client() -> Option<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(QUOTA_HTTP_TIMEOUT_SECS))
         .user_agent(QUOTA_USER_AGENT)
@@ -528,16 +530,28 @@ pub(super) fn format_cloudcode_api_error(status: u16, body: &str) -> String {
     }
 }
 
+pub(super) fn build_cloudcode_post_request(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+) -> reqwest::RequestBuilder {
+    client
+        .post(url)
+        .bearer_auth(token)
+        .header("Content-Type", "application/json")
+        .header(
+            CLOUDCODE_ACCOUNT_TRACK_HEADER,
+            CLOUDCODE_ACCOUNT_TRACK_VALUE,
+        )
+        .body("{}")
+}
+
 async fn post_cloudcode_json(
     client: &reqwest::Client,
     url: &str,
     token: &str,
 ) -> Result<Value, String> {
-    let resp = client
-        .post(url)
-        .bearer_auth(token)
-        .header("Content-Type", "application/json")
-        .body("{}")
+    let resp = build_cloudcode_post_request(client, url, token)
         .send()
         .await
         .map_err(|e| format!("CloudCode API request failed: {e}"))?;
@@ -619,6 +633,17 @@ pub(super) fn backfill_missing_gemini_group(
     else {
         return false;
     };
+    let five_hour_bucket = gemini_group.weekly.as_ref().map(|w| QuotaBucket {
+        bucket_id: Some("gemini-5h".to_string()),
+        window: Some("5h".to_string()),
+        display_name: Some("Five Hour Limit Remaining".to_string()),
+        remaining_fraction: w.remaining_fraction,
+        remaining_percent: w.remaining_percent,
+        reset_time: w.reset_time.clone(),
+        description: None,
+        ..Default::default()
+    });
+    gemini_group.five_hour = five_hour_bucket;
     gemini_group.description =
         Some("Derived from per-model quota (summary omitted Gemini group)".to_string());
 
@@ -627,6 +652,9 @@ pub(super) fn backfill_missing_gemini_group(
         .find(|g| is_gemini_group_name(&g.display_name))
     {
         existing.weekly = gemini_group.weekly;
+        if existing.five_hour.is_none() {
+            existing.five_hour = gemini_group.five_hour;
+        }
         if existing.description.is_none() {
             existing.description = gemini_group.description;
         }

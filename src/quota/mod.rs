@@ -649,7 +649,14 @@ mod tests {
         let w = groups[0].weekly.as_ref().expect("expected weekly bucket");
         assert_eq!(w.remaining_percent, Some(93.26));
         assert_eq!(w.reset_time.as_deref(), Some("2026-12-28T07:37:34Z"));
-        assert!(groups[0].five_hour.is_none());
+        let f = groups[0]
+            .five_hour
+            .as_ref()
+            .expect("expected 5-hour bucket derived from per-model quota");
+        assert_eq!(f.bucket_id.as_deref(), Some("gemini-5h"));
+        assert_eq!(f.window.as_deref(), Some("5h"));
+        assert_eq!(f.remaining_percent, Some(93.26));
+        assert_eq!(f.reset_time.as_deref(), Some("2026-12-28T07:37:34Z"));
         assert_eq!(groups[1].display_name, "Claude and GPT models");
     }
 
@@ -720,6 +727,32 @@ mod tests {
         assert_eq!(
             groups[0].weekly.as_ref().and_then(|w| w.remaining_percent),
             Some(65.0)
+        );
+    }
+
+    #[test]
+    fn test_cloudcode_request_uses_hub_user_agent_and_consumer_track_header() {
+        assert!(
+            quota::QUOTA_USER_AGENT.starts_with("antigravity/hub/"),
+            "expected antigravity/hub/<ver> User-Agent, got: {}",
+            quota::QUOTA_USER_AGENT
+        );
+
+        let client = quota::build_quota_http_client().expect("build HTTP client");
+        let req = quota::build_cloudcode_post_request(&client, QUOTA_SUMMARY_URL, "test-token")
+            .build()
+            .expect("build request");
+        assert_eq!(
+            req.headers()
+                .get(quota::CLOUDCODE_ACCOUNT_TRACK_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some("consumer")
+        );
+        assert_eq!(
+            req.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+            Some("application/json")
         );
     }
 }
